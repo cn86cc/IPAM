@@ -489,6 +489,8 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('all')
   const [vrfFilter, setVrfFilter] = useState('all')
+  /** 设备清单专用：按位置筛选（'all' = 全部，'__none__' = 未指定位置，其余为位置 id） */
+  const [locationFilter, setLocationFilter] = useState('all')
   const [editor, setEditor] = useState<{ mode: 'create' | 'edit'; row?: AssetRow } | null>(null)
   const [form, setForm] = useState<AssetPayload>({})
   const [newId, setNewId] = useState('')
@@ -503,7 +505,35 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
   const [asset, counts] = data ?? [null, null]
   const items = asset?.items ?? []
 
-  useEffect(() => { setVrfFilter('all') }, [kind])
+  // 切换资产清单类型时清空本页专用筛选，避免设备页的位置条件被带到其它清单
+  useEffect(() => { setVrfFilter('all'); setLocationFilter('all') }, [kind])
+
+  // 设备清单专用：位置是「园区 → 楼宇 → 楼层 → 机房」层级树，选中父级时
+  // 一并包含其所有下级位置；层级关系用后端返回的完整路径前缀判定。
+  const locationChoices = useMemo(() => (
+    (asset?.options.locations ?? [])
+      .map(o => {
+        const path = o.path || o.name
+        const depth = path.split(' / ').length - 1
+        // 用缩进表达「园区 → 楼宇 → 楼层 → 机房」层级，避免完整路径重复撑宽工具栏
+        return {
+          value: o.id,
+          path,
+          label: `${'　'.repeat(depth)}${depth ? '└ ' : ''}${o.name}`,
+        }
+      })
+      .sort((a, b) => a.path.localeCompare(b.path, 'zh-Hans-CN'))
+  ), [asset])
+
+  const locationPathById = useMemo(
+    () => new Map(locationChoices.map((c): [string, string] => [c.value, c.path])),
+    [locationChoices])
+
+  // 选中的位置被删除后选项消失，自动回到「全部位置」，避免空结果卡住
+  useEffect(() => {
+    if (locationFilter === 'all' || locationFilter === '__none__') return
+    if (asset && !locationPathById.has(locationFilter)) setLocationFilter('all')
+  }, [asset, locationFilter, locationPathById])
 
   const filterChoices = useMemo(() => {
     const base: Choice[] = cfg.filter.source === 'roles'
@@ -518,16 +548,30 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
+    const locationPath = locationFilter !== 'all' && locationFilter !== '__none__'
+      ? locationPathById.get(locationFilter) : null
     return items.filter(row => {
       if (filter !== 'all' && String(row[cfg.filter.key] ?? '') !== filter) return false
       if (kind === 'devices' && vrfFilter !== 'all' && String(row.vrf ?? '') !== vrfFilter) return false
+      if (kind === 'devices' && locationFilter !== 'all') {
+        if (locationFilter === '__none__') {
+          // 只看未关联位置（location_id 为空）的设备
+          if (row.location_id) return false
+        } else if (!locationPath) {
+          return false
+        } else {
+          const current = locationPathById.get(String(row.location_id ?? '')) ?? ''
+          // 路径相等 = 直挂该位置；以「父路径 / 」开头 = 该位置的下级位置
+          if (current !== locationPath && !current.startsWith(locationPath + ' / ')) return false
+        }
+      }
       if (!needle) return true
       return [row.id, row.name, row.path, row.mgmt_ip, row.vendor, row.model, row.owner,
         row.role, row.vrf, row.location_name, row.rack_name, row.local_device_name, row.remote_device_name,
         row.prefix_cidr, row.note, row.address, row.contact]
         .some(v => String(v ?? '').toLowerCase().includes(needle))
     })
-  }, [items, q, filter, cfg.filter.key, kind, vrfFilter])
+  }, [items, q, filter, cfg.filter.key, kind, vrfFilter, locationFilter, locationPathById])
 
   function openDetail(row: AssetRow) {
     if (kind === 'racks') onRackDetail?.(row.id)
@@ -694,6 +738,18 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
             <option value="all">全部{cfg.filter.label}</option>
             {filterChoices.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
+          {kind === 'devices' && (
+            <select className="asset-filter" id="asset-location-filter" value={locationFilter}
+              onChange={e => setLocationFilter(e.target.value)}>
+              <option value="all">全部位置</option>
+              {locationChoices.map(c => (
+                <option key={c.value} value={c.value}>{c.label}</option>
+              ))}
+              {items.some(r => !r.location_id) && (
+                <option value="__none__">未指定位置</option>
+              )}
+            </select>
+          )}
           {kind === 'devices' && !planeWritable && (
             <select className="asset-filter" id="asset-vrf-filter" value={vrfFilter}
               onChange={e => setVrfFilter(e.target.value)}>
