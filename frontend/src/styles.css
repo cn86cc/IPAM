@@ -763,7 +763,7 @@ tbody tr:last-child td{border-bottom:none}
 .rack-elev-card{min-width:0}
 .rack-detail-side{display:flex;flex-direction:column;gap:14px;min-width:0}
 /* 右侧面板随内容自然展开，不做高度压缩；表单较长时由页面整体滚动 */
-.rack-detail-side>.card:first-child .card-body{min-height:220px}
+.rack-detail-side>.card.rack-detail-panel .card-body{min-height:220px}
 .rack-edit-head{display:inline-flex;align-items:center;gap:10px}
 .rack-detail-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:11px;margin-bottom:10px}
 .rack-legend{display:inline-flex;align-items:center;gap:6px;font-size:10px;color:var(--text-3);white-space:nowrap}
@@ -858,6 +858,51 @@ tbody tr:last-child td{border-bottom:none}
 .asset-id-editor .inline{margin-top:2px}
 .rack-form-divider{margin:2px 0 12px;padding-top:10px;border-top:1px solid var(--border);
   font-size:11px;color:var(--text-3);font-weight:600;letter-spacing:.4px}
+
+/* ---------------- 机柜详情：未上架设备清单 + 拖放上架 ---------------- */
+/* 右侧最上方蓝色高亮卡片；条目可拖到左侧机柜 U 位完成上架 */
+.rack-unplaced-card{border-color:#A9CBEF;box-shadow:0 0 0 3px rgba(24,95,165,.06)}
+.rack-unplaced-card .card-head{background:var(--blue-50);border-bottom-color:#CFE3F7}
+.rack-unplaced-card .card-head h2{color:var(--blue-800)}
+.rack-unplaced-note{display:flex;align-items:flex-start;gap:7px;margin-bottom:10px;
+  padding:8px 10px;border-radius:7px;background:var(--amber-50);color:var(--amber-800);
+  font-size:11px;line-height:1.6}
+.rack-unplaced-note .ico{flex:none;margin-top:2px}
+.rack-unplaced-list{display:flex;flex-direction:column;gap:7px;max-height:250px;overflow-y:auto}
+.rack-unplaced-item{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;
+  border:1px dashed #A9CBEF;border-radius:8px;background:var(--surface);
+  font-size:11px;cursor:grab;user-select:none;
+  transition:background .12s,box-shadow .12s,border-color .12s}
+.rack-unplaced-item:hover{background:var(--blue-50);border-color:var(--blue);
+  box-shadow:0 1px 5px rgba(24,95,165,.12)}
+.rack-unplaced-item:active{cursor:grabbing}
+.rack-unplaced-item.dragging{opacity:.42}
+.rack-unplaced-item[draggable="false"]{cursor:default;opacity:.78;border-style:solid}
+.rack-unplaced-item .ico{color:var(--blue);flex:none}
+.rack-unplaced-item .tag{flex:none}
+.rack-unplaced-name{font-weight:600;color:var(--blue-800);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;max-width:120px}
+.rack-unplaced-id{color:var(--text-3);font-size:10px;white-space:nowrap}
+.rack-unplaced-h{font-size:10px;font-weight:600;color:var(--blue-800);
+  background:var(--blue-50);border-radius:4px;padding:1px 5px;white-space:nowrap;flex:none}
+.rack-unplaced-vrf{font-size:10px;color:var(--text-3);white-space:nowrap}
+.rack-unplaced-grip{margin-left:auto;color:var(--blue);font-size:13px;letter-spacing:-2px;
+  opacity:.65;flex:none}
+.rack-unplaced-foot{margin-top:10px;padding-top:9px;border-top:1px solid var(--border);
+  font-size:10px;line-height:1.6;color:var(--text-3)}
+/* 拖未上架设备时：可落位的空闲 U 位用绿色虚线高亮，当前 hover 格再强化。
+   放在机柜槽位规则之后，保证同特异性下覆盖 :hover 的浅蓝底色。 */
+.rack-slot.rack-slot-detail.unplaced-target{background:#F2FBF6;
+  outline:2px dashed #7BC9A5;outline-offset:-2px}
+.rack-slot.rack-slot-detail.unplaced-target .rack-empty{color:var(--teal);opacity:1;font-weight:600}
+.rack-slot.rack-slot-detail.unplaced-target .rack-empty::after{
+  content:' · 可上架';font-size:10px;color:var(--teal-800)}
+.rack-slot.rack-slot-detail.unplaced-drop-ok{background:#D9F3E5;
+  outline:0;box-shadow:inset 0 0 0 2px var(--teal)}
+.rack-slot.rack-slot-detail.unplaced-drop-bad{background:var(--red-50);
+  outline:0;box-shadow:inset 0 0 0 2px var(--red)}
+.rack-slot.rack-slot-detail.unplaced-drop-bad .rack-empty{color:var(--red)}
+
 @media(max-width:1180px){.rack-detail-grid{grid-template-columns:1fr}}
 
 /* ---------------- 位置二级页面：机柜横向平面图 ---------------- */

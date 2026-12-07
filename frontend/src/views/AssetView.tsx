@@ -653,6 +653,25 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
     }
   }
 
+  /** 下架：清空机柜与 U 位，把设备移回机柜页的「未上架设备」清单。
+   *  只提交落位两字段，其余（u_height / vrf / 名称等）由后端 _clean 用 existing 补齐，
+   *  因此多 U 设备的高度会保留，之后拖回机柜仍按原高度连续占用。 */
+  async function unmount(row: AssetRow) {
+    if (!guardPlaneWrite()) return
+    setBusy(true)
+    try {
+      await api.updateAsset('devices', row.id, { rack_id: null, rack_u: null })
+      const at = row.rack_u ? ` U${row.rack_u}` : ''
+      notify(`设备 ${row.name} 已从 ${row.rack_name ?? row.rack_id}${at} 下架`)
+      reload()
+      onChanged()
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '下架失败', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function exportCsv() {
     csvDownload(
       `ipam-${kind}.csv`,
@@ -811,6 +830,12 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
                               )}
                               {isAdmin && (
                                 <>
+                                  {kind === 'devices' && !!row.rack_id && (
+                                    <button className="row-act" id={`asset-unmount-${row.id}`}
+                                      disabled={busy}
+                                      title={`从 ${row.rack_name ?? row.rack_id} 下架，移回未上架设备清单`}
+                                      onClick={() => void unmount(row)}>下架</button>
+                                  )}
                                   <button className="row-act" id={`asset-edit-${row.id}`}
                                     onClick={() => openEdit(row)}>编辑</button>
                                   <button className="row-act danger" id={`asset-del-${row.id}`}

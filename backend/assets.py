@@ -431,19 +431,23 @@ def list_assets(conn: sqlite3.Connection, kind: str,
 
 def rack_detail(conn: sqlite3.Connection, rack_id: str,
                 scopes: list[str] | None = None) -> dict:
-    """机柜二级页面数据：机柜本体 + 落位设备的完整可编辑字段。
+    """机柜二级页面数据：机柜本体 + 落位设备 + 待上架设备清单。
 
     与 list_assets 保持同一套范围收敛口径；每台设备带上 addr，
-    使 01 层 filter_response 对 devices 列表的裁剪与列表页一致。
+    使 01 层 filter_response 对 devices / unplaced_devices 两个列表的裁剪一致。
+    unplaced_devices 是「既没有机柜也没有 U 位」的设备，供右侧清单拖到左侧
+    机柜 U 位完成上架；单平面视图只列当前平面，'all' 汇总视图列全部平面用于
+    跨平面对比（但汇总视图只读，前端据此禁用上架拖放）。
     """
     row = conn.execute("SELECT * FROM asset_racks WHERE id=?", (rack_id,)).fetchone()
     if not row:
         raise LookupError(f"机柜 {rack_id} 不存在")
     rack = dict(row)
+    plane = db.current_vrf()
     locations = _plain(conn, "asset_locations", "id")
     loc_path = _location_path(locations)
-    rack["location_name"] = next(
-        (x["name"] for x in locations if x["id"] == rack["location_id"]), "—")
+    loc_name = {x["id"]: x["name"] for x in locations}
+    rack["location_name"] = loc_name.get(rack["location_id"], "—")
 
     all_devices = _plain(conn, "asset_devices", "id")
     scoped_devices = _scope_filter(all_devices, scopes, ("mgmt_ip",))
@@ -459,6 +463,20 @@ def rack_detail(conn: sqlite3.Connection, rack_id: str,
         d["addr"] = ip
     devices.sort(key=lambda d: -(d.get("rack_u") or 0))
 
+    # 未上架设备：rack_id 为空且 rack_u 为空（兼容历史脏数据里的空字符串）。
+    # 上架写操作走 update_asset('devices', ...)，由 _clean 用 existing 补齐其余字段，
+    # 再由 _validate 校验当前平面、机柜容量与 U 位区间重叠。
+    unplaced = [d for d in scoped_devices
+                if not str(d.get("rack_id") or "").strip()
+                and d.get("rack_u") in (None, "")]
+    if plane != db.ALL_VRFS:
+        unplaced = [d for d in unplaced if (d.get("vrf") or "default") == plane]
+    for d in unplaced:
+        d["rack_name"] = "—"
+        d["location_name"] = loc_name.get(d.get("location_id"), "—")
+        d["addr"] = d.get("mgmt_ip") or None
+    unplaced.sort(key=lambda d: d["id"])
+
     units = rack["units"] or 42
     # 多 U 设备：used 是实际占用 U 数（用于容量 / 利用率），device_count 是台数。
     placed = [d for d in devices if d.get("rack_u") is not None]
@@ -469,6 +487,10 @@ def rack_detail(conn: sqlite3.Connection, rack_id: str,
     return {
         "rack": rack,
         "devices": devices,
+        "unplaced_devices": unplaced,
+        "plane": plane,
+        # 'all' 只是跨平面对比视图：设备写操作被 _validate 拒绝，前端据此禁用上架拖放
+        "writable": plane != db.ALL_VRFS,
         "role_choices": role_choices,
         "stats": {
             "units": units,

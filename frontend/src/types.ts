@@ -924,6 +924,13 @@ export const ASSET_KIND_LABEL: Record<AssetKind, string> = {
 export interface RackDetailData {
   rack: AssetRow
   devices: AssetRow[]
+  /** 未上架设备（rack_id / rack_u 均为空），可拖到左侧机柜 U 位完成上架。
+   *  单平面视图只含当前 VRF 平面；'all' 汇总视图含全部平面用于跨平面对比。 */
+  unplaced_devices: AssetRow[]
+  /** 当前地址平面；'all' 表示跨平面对比汇总视图 */
+  plane?: string
+  /** 是否允许设备写操作；'all' 汇总视图为 false，前端据此禁用上架拖放 */
+  writable?: boolean
   stats: {
     units: number
     /** 实际占用的 U 数（多 U 设备按高度累加） */
