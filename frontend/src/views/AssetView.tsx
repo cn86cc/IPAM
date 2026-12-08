@@ -491,7 +491,9 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
   const [vrfFilter, setVrfFilter] = useState('all')
   /** 设备清单专用：按位置筛选（'all' = 全部，'__none__' = 未指定位置，其余为位置 id） */
   const [locationFilter, setLocationFilter] = useState('all')
-  const [editor, setEditor] = useState<{ mode: 'create' | 'edit'; row?: AssetRow } | null>(null)
+  const [editor, setEditor] = useState<{
+    mode: 'create' | 'edit'; row?: AssetRow; copyFrom?: string
+  } | null>(null)
   const [form, setForm] = useState<AssetPayload>({})
   const [newId, setNewId] = useState('')
   const [formError, setFormError] = useState('')
@@ -599,6 +601,25 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
     setEditor({ mode: 'edit', row })
     setForm(initialForm(kind, row))
     setNewId(row.id)
+    setFormError('')
+  }
+
+  /** 复制资产：以当前行为模板打开「新建」抽屉，填好新编号后保存，不直接写库。
+   *  设备清空机柜 / U 位 / 管理 IP（避免落位冲突与同平面管理 IP 唯一性校验失败），
+   *  其余字段照搬；链路是平面无关的物理资源、无唯一性约束，字段全部照搬，
+   *  仅由用户在表单里核对两端端口不要与现有链路重复。
+   *  刻意不设 editor.row：复制态是新建，U 位冲突预检必须把原设备占用的 U 位算进去。 */
+  function copyRow(row: AssetRow) {
+    if (kind === 'devices' && !guardPlaneWrite()) return
+    const template = initialForm(kind, row)
+    if (kind === 'devices') {
+      template.rack_id = ''
+      template.rack_u = ''
+      template.mgmt_ip = ''
+    }
+    setEditor({ mode: 'create', copyFrom: `${row.name}（${row.id}）` })
+    setForm(template)
+    setNewId('')
     setFormError('')
   }
 
@@ -830,6 +851,12 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
                               )}
                               {isAdmin && (
                                 <>
+                                  {(kind === 'devices' || kind === 'links') && (
+                                    <button className="row-act" id={`asset-copy-${row.id}`}
+                                      disabled={busy}
+                                      title={`以 ${row.name} 为模板复制`}
+                                      onClick={() => copyRow(row)}>复制</button>
+                                  )}
                                   {kind === 'devices' && !!row.rack_id && (
                                     <button className="row-act" id={`asset-unmount-${row.id}`}
                                       disabled={busy}
@@ -890,9 +917,13 @@ export default function AssetView({ kind, notify, onChanged, refreshKey, onNavig
 
       <Drawer open={!!editor}
         title={`${editor?.mode === 'create' ? '新建' : '编辑'}${ASSET_KIND_LABEL[kind]}`}
-        sub={editor?.mode === 'create'
-          ? `${cfg.idHint}保存后仍可再次编辑`
-          : `原编号 ${editor?.row?.id} · 编号可修改并自动同步引用`}
+        sub={editor?.copyFrom
+          ? kind === 'devices'
+            ? `以设备 ${editor.copyFrom} 为模板复制 · 机柜 / U 位与管理 IP 已留空，请填写新编号`
+            : `以${ASSET_KIND_LABEL[kind]} ${editor.copyFrom} 为模板复制 · 两端设备、端口与参数已照搬，请核对后填写新编号`
+          : editor?.mode === 'create'
+            ? `${cfg.idHint}保存后仍可再次编辑`
+            : `原编号 ${editor?.row?.id} · 编号可修改并自动同步引用`}
         onClose={() => setEditor(null)}>
         <form id="asset-form" onSubmit={save}>
           <div className="field">
