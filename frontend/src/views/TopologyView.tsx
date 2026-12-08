@@ -4,7 +4,7 @@ import { api } from '../api'
 import { useAuth } from '../auth'
 import { Drawer, Icon, MiniStat, Tag } from '../components/ui'
 import type {
-  TopologyCatalog, TopologyDetail, TopologyListData, TopologyNode,
+  AssetOption, TopologyCatalog, TopologyDetail, TopologyListData, TopologyNode,
   TopologyPayload, TopologySummary, View,
 } from '../types'
 import type { ViewProps } from './shared'
@@ -187,6 +187,10 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [keyword, setKeyword] = useState('')
+  /** 设备池「按位置筛选」：'all' 全部 / '__none__' 未指定位置 / 其余为位置 id */
+  const [locationFilter, setLocationFilter] = useState('all')
+  /** 资产位置树（含完整路径），用于生成层级下拉与「选父级包含下级」 */
+  const [locationOptions, setLocationOptions] = useState<AssetOption[]>([])
   const [selection, setSelection] = useState<Selection>(null)
   const [editor, setEditor] = useState<EditorMode>(null)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
@@ -217,6 +221,20 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
   }, [notify])
 
   useEffect(() => { loadList() }, [loadList, refreshKey])
+
+  // 设备池的位置下拉复用资产位置树：只有完整路径才能做「选父级一并包含所有下级位置」。
+  // 位置是平面无关的物理资源，任何 VRF 平面下都返回同一棵树；请求失败时
+  // locationChoices 会自动回退到「按设备池里出现过的位置精确筛选」，筛选依然可用。
+  useEffect(() => {
+    let alive = true
+    void api.assets('locations')
+      .then(data => { if (alive) setLocationOptions(data.options?.locations ?? []) })
+      .catch(() => { if (alive) setLocationOptions([]) })
+    return () => { alive = false }
+  }, [])
+
+  // 换一张拓扑时回到「全部位置」，避免上一张图的选择残留导致设备列表看似为空
+  useEffect(() => { setLocationFilter('all') }, [topologyId])
 
   /** autoFit=false 用于编辑过程中的保存：数据照常刷新，但视图不跳，避免拖动后画面重排。 */
   const loadDetail = useCallback(async (id: string, autoFit = true) => {
@@ -599,6 +617,70 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
     return [...groups.entries()]
   }, [catalog])
 
+  /**
+   * 设备池「按位置筛选」下拉选项。
+   * 优先用资产位置树，只保留「自身或下级位置在当前拓扑平面里有设备」的节点，
+   * 因此既保留「园区 → 楼宇 → 楼层 → 机房」层级（选父级包含所有下级），
+   * 又不会列出选了之后空无一物的无关位置；缩进写法与设备清单保持一致。
+   * 位置树未就绪时回退到设备池里出现过的位置，按 location_id 精确筛选。
+   */
+  const locationChoices = useMemo(() => {
+    const items = detail?.catalog.items ?? []
+    const usedIds = new Set(items.map(d => String(d.location_id ?? '')).filter(Boolean))
+    if (locationOptions.length) {
+      const tree = locationOptions.map(o => ({ id: o.id, name: o.name, path: o.path || o.name }))
+      const usedPaths = tree.filter(o => usedIds.has(o.id)).map(o => o.path)
+      return tree
+        .filter(o => usedPaths.some(p => p === o.path || p.startsWith(o.path + ' / ')))
+        .map(o => {
+          const depth = o.path.split(' / ').length - 1
+          return {
+            value: o.id, path: o.path,
+            label: `${'　'.repeat(depth)}${depth ? '└ ' : ''}${o.name}`,
+          }
+        })
+        .sort((a, b) => a.path.localeCompare(b.path, 'zh-Hans-CN'))
+    }
+    const seen = new Map<string, string>()
+    for (const d of items) {
+      if (d.location_id) seen.set(String(d.location_id), d.location_name || String(d.location_id))
+    }
+    return [...seen].map(([value, label]) => ({ value, path: label, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'zh-Hans-CN'))
+  }, [detail, locationOptions])
+
+  const locationPathById = useMemo(
+    () => new Map(locationChoices.map(c => [c.value, c.path])), [locationChoices])
+
+  // 选中的位置被删除 / 不再有设备时自动回到「全部位置」，避免空结果卡住
+  useEffect(() => {
+    if (locationFilter === 'all' || locationFilter === '__none__') return
+    if (detail && !locationPathById.has(locationFilter)) setLocationFilter('all')
+  }, [detail, locationFilter, locationPathById])
+
+  /** 设备池列表：文本搜索 + 位置筛选。只影响显示，不改变已勾选的设备范围。 */
+  const poolRows = useMemo(() => {
+    const items = detail?.catalog.items ?? []
+    const needle = keyword.trim().toLowerCase()
+    const locationPath = locationFilter !== 'all' && locationFilter !== '__none__'
+      ? locationPathById.get(locationFilter) : null
+    return items.filter(d => {
+      if (needle && !(d.name + d.id + (d.mgmt_ip ?? '')).toLowerCase().includes(needle)) return false
+      if (locationFilter !== 'all') {
+        if (locationFilter === '__none__') {
+          if (d.location_id) return false
+        } else if (!locationPath) {
+          return false
+        } else {
+          const current = locationPathById.get(String(d.location_id ?? '')) ?? ''
+          // 路径相等 = 直挂该位置；以「父路径 / 」开头 = 该位置的下级位置
+          if (current !== locationPath && !current.startsWith(locationPath + ' / ')) return false
+        }
+      }
+      return true
+    })
+  }, [detail, keyword, locationFilter, locationPathById])
+
   const planeNote = detail && !detail.writable
     ? detail.plane === 'all'
       ? '当前是「全部 VRF · 跨平面对比」只读汇总视图，编辑前请先选定具体地址平面。'
@@ -743,35 +825,49 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
             </div>
           )}
 
-          <div className="topo-grid">
+          <div className={`topo-grid${fullscreen ? '' : ' topo-grid-canvas-only'}`}>
             <div className="topo-side">
               <div className="topo-side-head">
                 <b>设备池</b>
-                <span>已选 {nodes.length} / {detail.catalog.items.length}</span>
+                <span>已选 {nodes.length} / {detail.catalog.items.length}
+                  {(keyword.trim() || locationFilter !== 'all') && ` · 显示 ${poolRows.length}`}</span>
               </div>
-              <input className="topo-filter" placeholder="筛选设备…" value={keyword}
-                onChange={e => setKeyword(e.target.value)} />
+              <div className="topo-pool-filters">
+                <input className="topo-filter" placeholder="筛选设备…" value={keyword}
+                  onChange={e => setKeyword(e.target.value)} />
+                <select className="topo-filter" id="topo-location-filter"
+                  value={locationFilter} title="按位置筛选设备池"
+                  onChange={e => setLocationFilter(e.target.value)}>
+                  <option value="all">全部位置</option>
+                  {locationChoices.map(c => (
+                    <option key={c.value} value={c.value}>{c.label}</option>
+                  ))}
+                  {detail.catalog.items.some(d => !d.location_id) && (
+                    <option value="__none__">未指定位置</option>
+                  )}
+                </select>
+              </div>
               <div className="topo-device-list">
-                {[...detail.catalog.items]
-                  .filter(d => !keyword.trim() || (d.name + d.id + (d.mgmt_ip ?? ''))
-                    .toLowerCase().includes(keyword.trim().toLowerCase()))
-                  .map(device => {
-                    const checked = nodeMap.has(device.id)
-                    return (
-                      <button key={device.id}
-                        className={`topo-device-row${checked ? ' on' : ''}${isEdit ? '' : ' static'}`}
-                        disabled={!isEdit || busy}
-                        onClick={() => toggleDevice(device.id)}>
-                        <span className={`topo-check${checked ? ' on' : ''}`}>
-                          {checked && <Icon name="check" size={10} />}
-                        </span>
-                        <span>
-                          <b>{device.name}</b>
-                          <small>{device.rack_name || device.location_name || '未上架'} · {device.mgmt_ip || '无管理 IP'}</small>
-                        </span>
-                      </button>
-                    )
-                  })}
+                {poolRows.length === 0 && (
+                  <div className="topo-device-empty">该筛选条件下没有设备</div>
+                )}
+                {poolRows.map(device => {
+                  const checked = nodeMap.has(device.id)
+                  return (
+                    <button key={device.id}
+                      className={`topo-device-row${checked ? ' on' : ''}${isEdit ? '' : ' static'}`}
+                      disabled={!isEdit || busy}
+                      onClick={() => toggleDevice(device.id)}>
+                      <span className={`topo-check${checked ? ' on' : ''}`}>
+                        {checked && <Icon name="check" size={10} />}
+                      </span>
+                      <span>
+                        <b>{device.name}</b>
+                        <small>{device.rack_name || device.location_name || '未上架'} · {device.mgmt_ip || '无管理 IP'}</small>
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
               <div className="topo-side-foot">
                 {isEdit ? '连线来自链路清单，增删设备后自动重排'
@@ -862,7 +958,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
               <div className="topo-canvas-foot">
                 {isEdit
                   ? '拖空白处平移画布 · 拖节点调整位置，靠近其它节点自动吸附对齐，松手保存'
-                  : '只读视图：拖空白处可平移画布，点选节点 / 连线查看属性'}
+                  : '只读视图：拖空白处可平移画布，点选节点 / 连线高亮显示'}
               </div>
             </div>
 
