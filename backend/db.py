@@ -315,6 +315,8 @@ CREATE TABLE IF NOT EXISTS topologies (
   -- root_mode=auto 时取连接度最高的设备为根；manual 时以 root_device_id 为准
   root_mode TEXT NOT NULL DEFAULT 'auto',
   root_device_id TEXT,
+  -- 树形布局方向：vertical=根在上逐层向下（存量默认）；horizontal=根在左逐层向右
+  layout_direction TEXT NOT NULL DEFAULT 'vertical',
   created_at TEXT NOT NULL,
   updated_at TEXT
 );
@@ -328,6 +330,29 @@ CREATE TABLE IF NOT EXISTS topology_nodes (
   PRIMARY KEY (topology_id, device_id)
 );
 CREATE INDEX IF NOT EXISTS idx_topology_vrf ON topologies(vrf);
+-- 第八版：拓扑图层的「手工覆盖」数据。手工连线与自由分组只属于这张拓扑图，
+-- 绝不写回 asset_links：链路清单仍是唯一真实链路来源，自动树形布局不受影响。
+CREATE TABLE IF NOT EXISTS topology_manual_edges (
+  id TEXT PRIMARY KEY,
+  topology_id TEXT NOT NULL,
+  local_device_id TEXT NOT NULL,
+  remote_device_id TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_topo_manual_edge ON topology_manual_edges(topology_id);
+CREATE TABLE IF NOT EXISTS topology_groups (
+  id TEXT PRIMARY KEY,
+  topology_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  x REAL NOT NULL DEFAULT 0,
+  y REAL NOT NULL DEFAULT 0,
+  w REAL NOT NULL DEFAULT 320,
+  h REAL NOT NULL DEFAULT 180,
+  color TEXT NOT NULL DEFAULT '#7C9CC4',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_topo_group ON topology_groups(topology_id);
 """
 
 # (分组 CIDR, 名称, [(子网 CIDR, 名称, VLAN, 已登记使用数)])
@@ -493,6 +518,10 @@ MIGRATIONS = [
     ("asset_racks", "layout_order", "INTEGER NOT NULL DEFAULT 0"),
     # 多 U 设备：存量设备补默认 1U，不改动任何 rack_u 起始位
     ("asset_devices", "u_height", "INTEGER NOT NULL DEFAULT 1"),
+    # 拓扑自由分组：一个节点最多归属一个分组；NULL 表示未分组
+    ("topology_nodes", "group_id", "TEXT"),
+    # 拓扑布局方向：存量图默认纵向；切换方向只重排未固定节点，手动坐标不丢
+    ("topologies", "layout_direction", "TEXT NOT NULL DEFAULT 'vertical'"),
     # 路线 2：所有地址相关记录都要带上所属地址平面
     ("audit_logs", "vrf", "TEXT NOT NULL DEFAULT 'default'"),
     ("utilization_snapshots", "vrf", "TEXT NOT NULL DEFAULT 'default'"),

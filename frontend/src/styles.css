@@ -193,7 +193,7 @@ tbody tr:last-child td{border-bottom:none}
 .audit-row span{color:var(--text-2)}
 .audit-row .mono{color:var(--blue-800)}
 
-.toast-wrap{position:fixed;top:72px;right:24px;z-index:60;display:flex;flex-direction:column;gap:8px}
+.toast-wrap{position:fixed;top:72px;right:24px;z-index:60;display:flex;flex-direction:column;gap:8px;pointer-events:none}
 .toast{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--teal);border-radius:9px;padding:10px 14px;font-size:12px;box-shadow:0 6px 20px rgba(16,24,40,.08);min-width:230px;max-width:360px;animation:slide .2s ease-out}
 .toast.error{border-left-color:var(--red)}
 @keyframes slide{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
@@ -1002,6 +1002,8 @@ tbody tr:last-child td{border-bottom:none}
 .topo-toolbar b{font-size:15px;font-weight:600}
 .topo-toolbar .spacer{flex:1}
 .topo-toolbar-meta{font-size:11px;color:var(--text-3)}
+/* 纵向 / 横向树切换：两个按钮内聚成一组，工具栏本身 flex-wrap 可自动换行 */
+.topo-direction{display:inline-flex;align-items:center;gap:4px}
 .topo-relayout-confirm{margin-bottom:12px;flex-wrap:wrap}
 .topo-relayout-confirm>span{flex:1;min-width:220px}
 /* 独立编辑页的面包屑与只读态控件 */
@@ -1082,6 +1084,47 @@ tbody tr:last-child td{border-bottom:none}
   text-overflow:ellipsis;white-space:nowrap}
 .topo-picker-row small{flex:0 0 auto;font-size:10px;color:var(--text-3);
   padding:2px 6px;border-radius:4px;background:var(--bg)}
+
+/* ---- A1 / A2 / B / C：画布增强工具栏、批量控件、悬浮信息与覆盖层 ---- */
+.topo-zoom{display:inline-flex;align-items:center;justify-content:center;min-width:46px;
+  font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-2);
+  border:1px solid var(--border);border-radius:6px;padding:0 6px;height:26px;background:var(--bg)}
+.topo-pool-batch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  padding:0 12px 10px;border-bottom:1px solid var(--border)}
+.topo-pool-batch span{font-size:10px;color:var(--text-3)}
+.topo-link-hint{margin-bottom:12px}
+.topo-batch-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.topo-batch-btns .btn{padding:3px 8px;font-size:11px}
+.topo-color-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.topo-color-dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--surface);
+  box-shadow:0 0 0 1px var(--border);cursor:pointer;padding:0}
+.topo-color-dot.on{box-shadow:0 0 0 2px var(--text-2)}
+.topo-group{cursor:grab}
+.topo-group text{pointer-events:none;user-select:none}
+.topo-manual-edge{cursor:pointer}
+.topo-node-multi rect{filter:drop-shadow(0 0 2px rgba(12,68,124,.35))}
+/* 只读展示页：悬停摘要 tooltip + 点击信息浮层（属性面板在该页被隐藏） */
+.topo-tooltip{position:absolute;z-index:6;pointer-events:none;max-width:260px;
+  padding:7px 10px;border-radius:8px;background:rgba(27,36,48,.94);color:#fff;
+  font-size:11px;line-height:1.6;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.topo-tooltip b{display:block;font-size:12px;margin-bottom:2px}
+.topo-tooltip div{opacity:.85}
+.topo-info-card{position:absolute;z-index:7;width:224px;padding:10px 12px;
+  border:1px solid var(--border);border-radius:10px;background:var(--surface);
+  box-shadow:0 10px 28px rgba(0,0,0,.16);font-size:11px;color:var(--text-2)}
+.topo-info-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-bottom:8px;padding-bottom:7px;border-bottom:1px solid var(--border)}
+.topo-info-card-head b{font-size:12px;color:var(--text);overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.topo-info-card-head button{border:0;background:none;color:var(--text-3);
+  font-size:18px;line-height:1;cursor:pointer;padding:0 2px}
+.topo-info-card-head button:hover{color:var(--text)}
+.topo-info-line{line-height:1.8;word-break:break-all}
+.topo-create-filters{display:flex;gap:8px;margin:0 0 8px}
+.topo-create-filters .topo-filter{margin:0;flex:1;min-width:0}
+.topo-create-filters select.topo-filter{flex:0 0 40%}
+.topo-create-batch{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.topo-create-batch .btn{font-size:11px;padding:3px 8px}
 @media(max-width:1280px){
   .topo-grid{grid-template-columns:180px minmax(0,1fr)}
   .topo-props{grid-column:1/-1;max-height:none;min-height:0}

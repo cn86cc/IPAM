@@ -949,6 +949,22 @@ def topology_save_layout(topo_id: str, body: dict, request: Request):
                 _actor(request)["username"])
 
 
+# 画布手工覆盖层：手工连线 / 自由分组，只写拓扑自己的表，不碰 asset_links。
+@app.post("/api/topologies/{topo_id}/manual-edges")
+def topology_manual_edge_add(topo_id: str, body: dict, request: Request):
+    return _run(topology.add_manual_edge, topo_id, body, _actor(request)["username"])
+
+
+@app.delete("/api/topologies/{topo_id}/manual-edges/{edge_id}")
+def topology_manual_edge_remove(topo_id: str, edge_id: str, request: Request):
+    return _run(topology.remove_manual_edge, topo_id, edge_id, _actor(request)["username"])
+
+
+@app.put("/api/topologies/{topo_id}/groups")
+def topology_groups_save(topo_id: str, body: dict, request: Request):
+    return _run(topology.save_groups, topo_id, body.get("groups"), _actor(request)["username"])
+
+
 @app.post("/api/topologies/{topo_id}/relayout")
 def topology_relayout(topo_id: str, request: Request):
     return _run(topology.relayout_topology, topo_id, _actor(request)["username"])

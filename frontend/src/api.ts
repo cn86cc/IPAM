@@ -11,7 +11,8 @@ import type {
   RackDetailData, RackMoveResult, LocationDetailData, RackReorderResult,
   DeviceRolesData, DeviceRolePayload, DeviceRoleWriteResult,
   TopologyListData, TopologyCatalog, TopologyDetail, TopologyWriteResult,
-  TopologyPayload, TopologyNodePosition,
+  TopologyPayload, TopologyNodePosition, TopologyManualEdge,
+  TopologyManualEdgePayload, TopologyGroupPayload, TopologyLayoutDirection,
 } from './types'
 
 const BASE = '/api'
@@ -257,6 +258,11 @@ export const api = {
     request<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}`, {
       method: 'PUT', body: JSON.stringify(payload),
     }),
+  // 切换纵向 / 横向树：复用 update 接口，后端只重排未固定节点并保留手动坐标
+  setTopologyDirection: (id: string, layout_direction: TopologyLayoutDirection) =>
+    request<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}`, {
+      method: 'PUT', body: JSON.stringify({ layout_direction }),
+    }),
   deleteTopology: (id: string) =>
     request<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   saveTopologyLayout: (id: string, nodes: TopologyNodePosition[]) =>
@@ -265,4 +271,15 @@ export const api = {
     post<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}/relayout`),
   duplicateTopology: (id: string) =>
     post<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}/duplicate`),
+  // 手工覆盖层：只随拓扑图持久化，不写回 asset_links
+  addTopologyManualEdge: (id: string, payload: TopologyManualEdgePayload) =>
+    post<TopologyManualEdge>(`/topologies/${encodeURIComponent(id)}/manual-edges`, payload),
+  removeTopologyManualEdge: (id: string, edgeId: string) =>
+    request<{ id: string; deleted: boolean }>(
+      `/topologies/${encodeURIComponent(id)}/manual-edges/${encodeURIComponent(edgeId)}`,
+      { method: 'DELETE' }),
+  saveTopologyGroups: (id: string, groups: TopologyGroupPayload[]) =>
+    request<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}/groups`, {
+      method: 'PUT', body: JSON.stringify({ groups }),
+    }),
 }

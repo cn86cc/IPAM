@@ -989,6 +989,9 @@ export interface RackReorderResult {
 
 /* ------------------------------ 自定义网络拓扑 ------------------------------ */
 
+/** 树形布局方向：纵向（根在上）/ 横向（根在左）。切换只重排未固定节点。 */
+export type TopologyLayoutDirection = 'vertical' | 'horizontal'
+
 export interface TopologyPlane {
   id: string
   name: string
@@ -1001,6 +1004,8 @@ export interface TopologySummary {
   vrf: string
   root_mode: 'auto' | 'manual'
   root_device_id: string | null
+  /** 树形布局方向；列表页可直接展示，存量拓扑为 vertical */
+  layout_direction: TopologyLayoutDirection
   device_count: number
   link_count: number
   created_at: string
@@ -1044,6 +1049,29 @@ export interface TopologyNode extends TopologyCatalogDevice {
   parent: string | null
   depth: number
   is_root: boolean
+  /** 自由分组归属；null 表示未分组 */
+  group_id: string | null
+}
+
+/** 画布手工连线：只属于这张拓扑图的覆盖层，不写回 asset_links。 */
+export interface TopologyManualEdge {
+  id: string
+  local_device_id: string
+  remote_device_id: string
+  label: string
+  created_at: string
+}
+
+/** 画布自由分组：矩形框 + 显式成员（一个节点最多一组）。 */
+export interface TopologyGroup {
+  id: string
+  name: string
+  x: number
+  y: number
+  w: number
+  h: number
+  color: string
+  device_ids: string[]
 }
 
 export interface TopologyEdge {
@@ -1070,6 +1098,8 @@ export interface TopologyDetail {
   root_mode: 'auto' | 'manual'
   root_device_id: string | null
   resolved_root: string | null
+  /** 当前生效的树形布局方向；画布连线按实际坐标自适应路由，不依赖该字段 */
+  layout_direction: TopologyLayoutDirection
   created_at: string
   updated_at: string | null
   plane: string
@@ -1078,6 +1108,9 @@ export interface TopologyDetail {
   catalog: { vrf: string; items: TopologyCatalogDevice[] }
   nodes: TopologyNode[]
   edges: TopologyEdge[]
+  /** 手工覆盖层：随详情返回，画布上合并展示；链路清单零改动 */
+  manual_edges: TopologyManualEdge[]
+  groups: TopologyGroup[]
   missing_devices: string[]
   stats: {
     devices: number
@@ -1096,6 +1129,13 @@ export interface TopologyWriteResult {
   device_count?: number
   devices?: number
   saved?: number
+  /** save_layout 复位为自动坐标的节点数 */
+  unpinned?: number
+  groups?: number
+  /** 切换方向后的结果：生效方向、保留下来的手动固定坐标数 */
+  layout_direction?: TopologyLayoutDirection
+  pinned_kept?: number
+  direction_changed?: boolean
 }
 
 export interface TopologyPayload {
@@ -1105,10 +1145,33 @@ export interface TopologyPayload {
   device_ids?: string[]
   root_mode?: 'auto' | 'manual'
   root_device_id?: string | null
+  /** 仅切换树形布局方向；后端只重排未固定节点，手动坐标不丢 */
+  layout_direction?: TopologyLayoutDirection
 }
 
 export interface TopologyNodePosition {
   device_id: string
   x: number
   y: number
+  /** 显式 false：清除该节点的手动固定标记，让后端只重排未固定节点 */
+  pinned?: boolean
+}
+
+/** 新增手工连线的请求体；两端设备必须都在当前拓扑中。 */
+export interface TopologyManualEdgePayload {
+  local_device_id: string
+  remote_device_id: string
+  label?: string
+}
+
+/** 自由分组保存请求体：一次全量替换该拓扑的分组框与成员归属。 */
+export interface TopologyGroupPayload {
+  id?: string
+  name: string
+  x: number
+  y: number
+  w: number
+  h: number
+  color?: string
+  device_ids: string[]
 }
