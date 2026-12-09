@@ -12,7 +12,7 @@ import type {
   DeviceRolesData, DeviceRolePayload, DeviceRoleWriteResult,
   TopologyListData, TopologyCatalog, TopologyDetail, TopologyWriteResult,
   TopologyPayload, TopologyNodePosition, TopologyManualEdge,
-  TopologyManualEdgePayload, TopologyGroupPayload, TopologyLayoutDirection,
+  TopologyManualEdgePayload, TopologyGroupPayload,
 } from './types'
 
 const BASE = '/api'
@@ -257,11 +257,6 @@ export const api = {
   updateTopology: (id: string, payload: TopologyPayload) =>
     request<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}`, {
       method: 'PUT', body: JSON.stringify(payload),
-    }),
-  // 切换纵向 / 横向树：复用 update 接口，后端只重排未固定节点并保留手动坐标
-  setTopologyDirection: (id: string, layout_direction: TopologyLayoutDirection) =>
-    request<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}`, {
-      method: 'PUT', body: JSON.stringify({ layout_direction }),
     }),
   deleteTopology: (id: string) =>
     request<TopologyWriteResult>(`/topologies/${encodeURIComponent(id)}`, { method: 'DELETE' }),

@@ -6,7 +6,7 @@ import { Drawer, Icon, MiniStat, Tag } from '../components/ui'
 import type {
   AssetOption, TopologyCatalog, TopologyDetail, TopologyListData, TopologyNode,
   TopologyPayload, TopologySummary, TopologyManualEdge, TopologyGroup,
-  TopologyGroupPayload, TopologyLayoutDirection, View,
+  TopologyGroupPayload, View,
 } from '../types'
 import type { ViewProps } from './shared'
 
@@ -37,7 +37,6 @@ type UndoSnapshot = {
   device_ids: string[]
   root_mode: 'auto' | 'manual'
   root_device_id: string | null
-  layout_direction: TopologyLayoutDirection
   manual_edges: TopologyManualEdge[]
   groups: TopologyGroup[]
 }
@@ -49,14 +48,11 @@ type FormState = {
   root_mode: 'auto' | 'manual'
   root_device_id: string
   device_ids: string[]
-  /** 新建拓扑的树方向；用户已选「横向树 + 自适应连线」，新建默认横向 */
-  layout_direction: TopologyLayoutDirection
 }
 
 const EMPTY_FORM: FormState = {
   name: '', description: '', vrf: 'default',
   root_mode: 'auto', root_device_id: '', device_ids: [],
-  layout_direction: 'horizontal',
 }
 
 function shortTime(value?: string | null) {
@@ -117,61 +113,40 @@ function computeGuides(nodes: TopologyNode[], dragId: string, x: number, y: numb
 }
 
 /**
- * 自适应正交连线：按两端节点的实际相对方位自动选择最近的一条边出线。
+ * 星型直线连线：两端节点中心连一条直线，端点收到各自的矩形边界，线不会穿进节点内部。
  *
- * 旧实现固定「父节点底部出线 → 垂直 → 水平 → 垂直到子节点」，节点一旦被手动拖到
- * 父节点左侧 / 上方，就会折回、水平段互相重叠甚至穿过节点——这正是连线变形的根因，
- * 与树是纵向还是横向无关。这里改按两端包围盒的净间隙决定主出线方向：
- *   - 水平净间隙更大 → 左 / 右出线，中点走竖向干线（3 段 S 形折线）；
- *   - 垂直净间隙更大 → 上 / 下出线，中点走横向干线；
- *   - 两轴都重叠（节点被拖到相交 / 紧贴）→ 走包围盒外侧通道 4 段绕行，不穿节点。
- * 无论纵向树、横向树还是任意手动坐标，都走同一套规则；画布渲染与导出 SVG 共用。
+ * 单圈星型布局下节点围绕中心分布在圆周上，正交折线会从中心绕成直角并大量重叠，
+ * 因此画布渲染与导出 SVG 统一改用直线；手动拖动过的固定坐标也仍然适用。
+ * 画布渲染与导出 SVG 共用同一个函数，避免两处路径逻辑分叉。
  */
-function adaptiveEdgePath(a: TopologyNode, b: TopologyNode) {
+function straightEdgePath(a: TopologyNode, b: TopologyNode) {
   const halfW = NODE_W / 2, halfH = NODE_H / 2
   const acx = a.x, acy = a.y + halfH
   const bcx = b.x, bcy = b.y + halfH
   const dx = bcx - acx, dy = bcy - acy
-  // 包围盒在各轴上的净间隙：> 0 表示该轴完全错开，中间有可用的正交通道
-  const gapX = Math.abs(dx) - NODE_W
-  const gapY = Math.abs(dy) - NODE_H
-  const LANE = 28 // 绕行通道相对包围盒的外扩距离
-
-  if (gapX > 0 || gapY > 0) {
-    if (gapX >= gapY) {
-      // 水平主干：a 左 / 右边出，b 右 / 左边入，中点竖线落在两节点之间的空隙
-      const sign = dx >= 0 ? 1 : -1
-      const sx = acx + sign * halfW
-      const ex = bcx - sign * halfW
-      const midX = (sx + ex) / 2
-      return { d: `M ${sx} ${acy} H ${midX} V ${bcy} H ${ex}`,
-        labelX: midX, labelY: (acy + bcy) / 2 }
-    }
-    // 垂直主干：a 上 / 下边出，b 下 / 上边入，中点横线落在两节点之间的空隙
-    const sign = dy >= 0 ? 1 : -1
-    const sy = acy + sign * halfH
-    const ey = bcy - sign * halfH
-    const midY = (sy + ey) / 2
-    return { d: `M ${acx} ${sy} V ${midY} H ${bcx} V ${ey}`,
-      labelX: (acx + bcx) / 2, labelY: midY }
+  const dist = Math.hypot(dx, dy)
+  const r = (v: number) => Math.round(v * 10) / 10
+  // 两个节点被拖到完全重合时给一条退化直线，避免除零
+  if (dist < 1e-6) {
+    return { d: `M ${r(acx)} ${r(acy)} L ${r(bcx)} ${r(bcy)}`,
+      labelX: r(acx), labelY: r(acy) }
   }
-
-  // 两轴都重叠：节点相交 / 紧贴。从远离 b 的一侧出 a，绕到包围盒外侧通道，
-  // 再从 b 的外侧边进入；每一段都走在两个节点之外，不会穿过任何一个节点。
-  const outwardY = dy >= 0 ? a.y - LANE : a.y + NODE_H + LANE
-  const outwardX = dx >= 0
-    ? Math.max(a.x, b.x) + halfW + LANE
-    : Math.min(a.x, b.x) - halfW - LANE
-  const enterX = bcx + (dx >= 0 ? halfW : -halfW)
-  const startY = dy >= 0 ? a.y : a.y + NODE_H
+  const ux = dx / dist, uy = dy / dist
+  // 从节点中心沿单位方向走到矩形边缘的距离：取先碰到的那条边
+  const t = Math.min(
+    Math.abs(ux) > 1e-9 ? halfW / Math.abs(ux) : Infinity,
+    Math.abs(uy) > 1e-9 ? halfH / Math.abs(uy) : Infinity,
+  )
+  const sx = r(acx + ux * t), sy = r(acy + uy * t)
+  const ex = r(bcx - ux * t), ey = r(bcy - uy * t)
   return {
-    d: `M ${acx} ${startY} V ${outwardY} H ${outwardX} V ${bcy} H ${enterX}`,
-    labelX: (acx + outwardX) / 2, labelY: outwardY,
+    d: `M ${sx} ${sy} L ${ex} ${ey}`,
+    labelX: r((sx + ex) / 2), labelY: r((sy + ey) / 2),
   }
 }
 
 /** 导出用的纯静态 SVG：不依赖页面样式，下载后可直接打开或贴进文档。
- *  除原有树形连线外，还包含手工连线 / 自由分组、全部链路带宽标注与图例。 */
+ *  除自动链路外，还包含手工连线 / 自由分组、全部链路带宽标注与图例。 */
 function buildExportSvg(detail: TopologyDetail, nodes: TopologyNode[]) {
   // 固定节点可被拖到自动画布左侧 / 上方，用包围盒整体平移避免导出时被裁掉。
   const b = contentBounds(nodes, detail.canvas)
@@ -185,7 +160,7 @@ function buildExportSvg(detail: TopologyDetail, nodes: TopologyNode[]) {
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<rect width="100%" height="100%" fill="#FFFFFF"/>`,
     `<text x="24" y="30" font-size="16" fill="#1B2430">${escapeXml(detail.name)}</text>`,
-    `<text x="24" y="50" font-size="11" fill="#5B6879">VRF ${escapeXml(detail.vrf)} · ${nodes.length} 台设备 · ${detail.edges.length} 条链路 · 合计 ${bandwidth}G · ${detail.layout_direction === 'horizontal' ? '横向树' : '纵向树'} · 连线自适应路由 · 根设备 ${escapeXml(byId.get(detail.resolved_root ?? '')?.name ?? '自动')}</text>`,
+    `<text x="24" y="50" font-size="11" fill="#5B6879">VRF ${escapeXml(detail.vrf)} · ${nodes.length} 台设备 · ${detail.edges.length} 条链路 · 合计 ${bandwidth}G · 星型结构 · 直线连线 · 根设备 ${escapeXml(byId.get(detail.resolved_root ?? '')?.name ?? '自动')}</text>`,
     `<g transform="translate(${ox},${oy})">`,
   ]
   // 自由分组框放在最底层，颜色与画布一致
@@ -199,8 +174,8 @@ function buildExportSvg(detail: TopologyDetail, nodes: TopologyNode[]) {
     if (!a || !b) continue
     const stroke = e.edge_role === 'tree' ? '#185FA5' : '#BA7517'
     const dash = e.edge_role === 'tree' ? '' : ' stroke-dasharray="5 4"'
-    // 树边与附加链路统一按实际坐标自适应路由，不再固定从父节点底部出线
-    const { d: path, labelX, labelY } = adaptiveEdgePath(a, b)
+    // 树边与附加链路统一走直线，与画布渲染共用同一个路由函数
+    const { d: path, labelX, labelY } = straightEdgePath(a, b)
     out.push(`<path d="${path}" fill="none" stroke="${stroke}" stroke-width="1.3"${dash}/>`)
     out.push(`<text x="${labelX}" y="${labelY - 5}" font-size="10" text-anchor="middle" fill="#5B6879">${escapeXml(String(e.bandwidth_gbps))}G · ${escapeXml(e.local_port || '')}/${escapeXml(e.remote_port || '')}</text>`)
   }
@@ -623,7 +598,6 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
           name: form.name.trim(), description: form.description.trim(), vrf: form.vrf,
           device_ids: form.device_ids, root_mode: form.root_mode,
           root_device_id: form.root_mode === 'manual' ? form.root_device_id : null,
-          layout_direction: form.layout_direction,
         }
         const created = await api.createTopology(payload)
         setEditor(null)
@@ -631,7 +605,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
         await loadList()
         // 创建后进入只读展示页，需要调整再点「编辑」
         openTopology(created.id)
-        notify('拓扑图已创建并自动生成树形布局')
+        notify('拓扑图已创建并自动生成星型布局')
       } else if (editor?.id) {
         await api.updateTopology(editor.id, {
           name: form.name.trim(), description: form.description.trim(),
@@ -681,7 +655,6 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
     device_ids: nodes.map(n => n.id),
     root_mode: detail?.root_mode ?? 'auto',
     root_device_id: detail?.root_device_id ?? null,
-    layout_direction: detail?.layout_direction ?? 'vertical',
     manual_edges: (detail?.manual_edges ?? []).map(e => ({ ...e })),
     groups: (detail?.groups ?? []).map(g => ({ ...g, device_ids: [...g.device_ids] })),
   })
@@ -717,12 +690,10 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
       const ids = nodes.map(n => n.id)
       if (JSON.stringify(ids) !== JSON.stringify(snap.device_ids)
         || detail.root_mode !== snap.root_mode
-        || detail.root_device_id !== snap.root_device_id
-        || detail.layout_direction !== snap.layout_direction) {
+        || detail.root_device_id !== snap.root_device_id) {
         await api.updateTopology(detail.id, {
           device_ids: snap.device_ids, root_mode: snap.root_mode,
           root_device_id: snap.root_device_id,
-          layout_direction: snap.layout_direction,
         })
       }
       // pinned:false 让后端清标记并重排该节点；pinned:true 精确恢复手动坐标
@@ -765,22 +736,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
     if (!detail || !isEdit) return
     const id = detail.id
     setConfirmRelayout(false)
-    void exec(() => api.relayoutTopology(id), '已恢复自动树形布局', undefined, '重新布局')
-  }
-
-  /**
-   * 切换纵向 / 横向树。与「改根节点」不同，后端刻意不 reset_pinned：
-   * 只重排未固定节点，手动拖好的固定坐标原样保留；切换结果进撤销栈可一键回退。
-   */
-  const changeDirection = (direction: TopologyLayoutDirection) => {
-    if (!detail || !isEdit || busy || detail.layout_direction === direction) return
-    const pinned = detail.stats.pinned
-    const label = direction === 'horizontal' ? '横向树' : '纵向树'
-    void exec(() => api.setTopologyDirection(detail.id, direction),
-      pinned
-        ? `已切换为${label}，${pinned} 个手动固定坐标已保留`
-        : `已切换为${label}，自动节点已按新方向重排`,
-      undefined, '切换布局方向')
+    void exec(() => api.relayoutTopology(id), '已恢复自动星型布局', undefined, '重新布局')
   }
 
   const toggleDevice = (id: string) => {
@@ -810,7 +766,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
       ? { root_mode: 'manual', root_device_id: value }
       : { root_mode: 'auto', root_device_id: null }
     // 失败时把下拉草稿回滚到当前生效值，避免显示一个后端并未采纳的根节点
-    void exec(() => api.updateTopology(detail.id, payload), '根节点已更新，树形布局已重排',
+    void exec(() => api.updateTopology(detail.id, payload), '根节点已更新，星型布局已重排',
       () => setRootSelect(rootCurrent), '修改根节点')
   }
 
@@ -1512,7 +1468,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
             : filtered.length === 0 ? (
               <div className="card"><div className="card-body" style={{ padding: '38px 18px', textAlign: 'center', color: 'var(--text-3)' }}>
                 <Icon name="network" size={28} />
-                <p style={{ marginTop: 10 }}>还没有拓扑图。点击「新建拓扑」，勾选设备后会自动生成树形网络拓扑。</p>
+                <p style={{ marginTop: 10 }}>还没有拓扑图。点击「新建拓扑」，勾选设备后会自动生成星型网络拓扑。</p>
               </div></div>
             ) : (
               <div className="topo-cards">
@@ -1524,7 +1480,6 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
                       <p className="topo-card-desc">{item.description || '未填写说明'}</p>
                       <p className="topo-card-meta">
                         {item.device_count} 台设备 · {item.link_count} 条链路 ·
-                        {item.layout_direction === 'horizontal' ? '横向树' : '纵向树'} ·
                         根设备 {item.root_mode === 'manual' ? (item.root_device_id || '手动') : '自动'} ·
                         更新 {shortTime(item.updated_at || item.created_at)}
                       </p>
@@ -1566,7 +1521,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
               {detail.manual_edges.length ? ` · ${detail.manual_edges.length} 条手工连线` : ''}
               {detail.groups.length ? ` · ${detail.groups.length} 个分组` : ''}
               {detail.stats.pinned ? ` · ${detail.stats.pinned} 个固定坐标` : ''}
-              {` · ${detail.layout_direction === 'horizontal' ? '横向树' : '纵向树'} · 连线自适应`}
+              {' · 星型结构 · 直线连线'}
             </span>
             <span className="spacer" />
             <button className="btn sm" onClick={() => zoom(0.85)} title="放大">＋</button>
@@ -1582,17 +1537,6 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
               <Icon name="download" size={13} />导出 PNG</button>
             {isEdit ? (
               <>
-                <div className="topo-direction" id="topo-direction-switch" role="group"
-                  aria-label="树形布局方向">
-                  <button className={`btn sm${detail.layout_direction === 'vertical' ? ' primary' : ''}`}
-                    id="topo-direction-vertical" disabled={busy}
-                    title="纵向树：根在上，同层水平展开，逐层向下"
-                    onClick={() => changeDirection('vertical')}>纵向树</button>
-                  <button className={`btn sm${detail.layout_direction === 'horizontal' ? ' primary' : ''}`}
-                    id="topo-direction-horizontal" disabled={busy}
-                    title="横向树：根在左，同层垂直展开，逐层向右；切换保留手动固定坐标"
-                    onClick={() => changeDirection('horizontal')}>横向树</button>
-                </div>
                 <button className="btn sm" id="topo-undo" disabled={busy || !undoStack.length}
                   title="Ctrl/⌘+Z 撤销上一步画布操作" onClick={() => void runUndo()}>
                   <Icon name="undo" size={13} />撤销{undoStack.length ? ` (${undoStack.length})` : ''}</button>
@@ -1626,8 +1570,8 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
               <span>
                 <b>确认重新布局？</b>
                 {detail.stats.pinned
-                  ? ` 将清除 ${detail.stats.pinned} 个手动固定的坐标，所有节点恢复自动树形布局，且不可撤销。`
-                  : ' 所有节点将按当前链路重新生成自动树形布局。'}
+                  ? ` 将清除 ${detail.stats.pinned} 个手动固定的坐标，所有节点恢复自动星型布局，且不可撤销。`
+                  : ' 所有节点将按当前链路重新生成自动星型布局。'}
               </span>
               <button className="btn sm" onClick={() => setConfirmRelayout(false)}>取消</button>
               <button className="btn sm primary" disabled={!isEdit || busy}
@@ -1640,7 +1584,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
               <Icon name="info" size={14} />
               <span>
                 <b>确认修改根节点？</b>
-                {` 将清除 ${detail.stats.pinned} 个手动固定的坐标，所有节点按新的根设备重新生成树形布局，且不可撤销。如需保留手动坐标请点「取消」。`}
+                {` 将清除 ${detail.stats.pinned} 个手动固定的坐标，所有节点按新的根设备重新生成星型布局，且不可撤销。如需保留手动坐标请点「取消」。`}
               </span>
               <button className="btn sm" onClick={cancelRootChange}>取消</button>
               <button className="btn sm primary" disabled={!isEdit || busy}
@@ -1771,9 +1715,9 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
                   const b = nodeMap.get(edge.remote_device_id)
                   if (!a || !b) return null
                   const tree = edge.edge_role === 'tree'
-                  // 树边与附加链路共用自适应路由：按两端实际方位选最近边出线，
-                  // 手动拖动的固定坐标也不会再触发「从底部出线却向上折回」的变形
-                  const { d: path, labelX, labelY } = adaptiveEdgePath(a, b)
+                  // 树边与附加链路共用直线路由：单圈星型下从中心向外放射，
+                  // 手动拖动过的固定坐标同样适用，不会折回或穿过节点
+                  const { d: path, labelX, labelY } = straightEdgePath(a, b)
                   const active = selection?.type === 'edge' && selection.id === edge.id
                   return (
                     <g key={edge.id} className="topo-edge"
@@ -1924,7 +1868,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
                       : `自动 · ${nodeMap.get(detail.resolved_root ?? '')?.name ?? '连接度最高'}`}
                   </div>
                 )}
-                <div className="help">默认取链路连接度最高的设备；手动指定后会重新生成树形布局，并清除手动固定的坐标（会先确认）。</div>
+                <div className="help">默认取链路连接度最高的设备；手动指定后会重新生成星型布局，并清除手动固定的坐标（会先确认）。</div>
               </div>
               {selectedNode && (
                 <div className="topo-prop-block">
@@ -1991,7 +1935,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
                   <Prop label="对端" value={nodeMap.get(selectedManualEdge.remote_device_id)?.name ?? selectedManualEdge.remote_device_id} />
                   <Prop label="备注" value={selectedManualEdge.label || '—'} />
                   <div className="help" style={{ marginTop: 8 }}>
-                    手工连线只属于本拓扑画布，不写入链路清单，也不参与自动树形布局。
+                    手工连线只属于本拓扑画布，不写入链路清单，也不参与自动星型布局。
                   </div>
                   {isEdit && (
                     <button className="btn sm danger-btn" style={{ marginTop: 10 }}
@@ -2046,8 +1990,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
               {!selectedNode && !selectedEdge && !selectedManualEdge && !selectedGroup && (
                 <div className="topo-prop-block">
                   <h3>拓扑概况</h3>
-                  <Prop label="布局方向" value={detail.layout_direction === 'horizontal'
-                    ? '横向树（根在左）' : '纵向树（根在上）'} />
+                  <Prop label="拓扑结构" value="星型（中心辐射）" />
                   <Prop label="生成树链路" value={`${detail.stats.tree_links} 条`} />
                   <Prop label="附加链路" value={`${detail.stats.links - detail.stats.tree_links} 条`} />
                   <Prop label="孤立设备" value={`${detail.stats.isolated} 台`} />
@@ -2056,8 +1999,8 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
                   <Prop label="自由分组" value={`${detail.groups.length} 个`} />
                   <div className="help" style={{ marginTop: 10 }}>
                     {isEdit
-                      ? '未拖动的节点始终跟随链路变化自动重排；拖过的节点保持固定。工具栏可切换纵向 / 横向树（切换保留固定坐标），连线按两端实际位置自适应出线；点「重新布局」可全部复位。'
-                      : '未拖动的节点始终跟随链路变化自动重排；拖过的节点保持固定。连线按两端实际位置自适应出线，手动拖动也不会折回变形。'}
+                      ? '未拖动的节点始终跟随链路变化自动重排；拖过的节点保持固定。自动布局为单圈星型（根设备居中，其余设备均匀分布在一圈），连线为直线；点「重新布局」可全部复位。'
+                      : '未拖动的节点始终跟随链路变化自动重排；拖过的节点保持固定。连线为直线，手动拖动也不会折回变形。'}
                   </div>
                 </div>
               )}
@@ -2074,7 +2017,7 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
 
       <Drawer open={!!editor} title={editor?.mode === 'create' ? '新建拓扑图' : '编辑拓扑信息'}
         sub={editor?.mode === 'create'
-          ? '选择地址平面与设备后，系统按链路自动生成树形拓扑'
+          ? '选择地址平面与设备后，系统按链路自动生成星型拓扑'
           : '仅修改名称与说明，设备范围在画布左侧设备池中调整'}
         onClose={() => setEditor(null)}>
         <form onSubmit={e => void saveForm(e)}>
@@ -2111,16 +2054,6 @@ export default function TopologyView({ notify, onChanged, refreshKey, onNavigate
                       .map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </div>
-              </div>
-              <div className="field">
-                <label>树形布局方向</label>
-                <select id="topo-create-direction" value={form.layout_direction}
-                  onChange={e => setForm(f => ({ ...f,
-                    layout_direction: e.target.value as TopologyLayoutDirection }))}>
-                  <option value="horizontal">横向树 · 根在左，同层垂直展开，逐层向右</option>
-                  <option value="vertical">纵向树 · 根在上，同层水平展开，逐层向下</option>
-                </select>
-                <div className="help">连线按两端实际位置自适应出线；切换方向只重排自动节点，手动拖动的固定坐标始终保留。</div>
               </div>
               <div className="field">
                 <label>纳入设备（{form.device_ids.length} / {catalog?.items.length ?? 0}）</label>

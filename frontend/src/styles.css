@@ -1002,8 +1002,6 @@ tbody tr:last-child td{border-bottom:none}
 .topo-toolbar b{font-size:15px;font-weight:600}
 .topo-toolbar .spacer{flex:1}
 .topo-toolbar-meta{font-size:11px;color:var(--text-3)}
-/* 纵向 / 横向树切换：两个按钮内聚成一组，工具栏本身 flex-wrap 可自动换行 */
-.topo-direction{display:inline-flex;align-items:center;gap:4px}
 .topo-relayout-confirm{margin-bottom:12px;flex-wrap:wrap}
 .topo-relayout-confirm>span{flex:1;min-width:220px}
 /* 独立编辑页的面包屑与只读态控件 */

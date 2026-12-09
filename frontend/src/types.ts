@@ -989,9 +989,6 @@ export interface RackReorderResult {
 
 /* ------------------------------ 自定义网络拓扑 ------------------------------ */
 
-/** 树形布局方向：纵向（根在上）/ 横向（根在左）。切换只重排未固定节点。 */
-export type TopologyLayoutDirection = 'vertical' | 'horizontal'
-
 export interface TopologyPlane {
   id: string
   name: string
@@ -1004,8 +1001,6 @@ export interface TopologySummary {
   vrf: string
   root_mode: 'auto' | 'manual'
   root_device_id: string | null
-  /** 树形布局方向；列表页可直接展示，存量拓扑为 vertical */
-  layout_direction: TopologyLayoutDirection
   device_count: number
   link_count: number
   created_at: string
@@ -1018,7 +1013,7 @@ export interface TopologyListData {
   vrfs: TopologyPlane[]
 }
 
-/** 设备池条目 / 画布节点共用的字段；画布节点额外带坐标与树形层级。 */
+/** 设备池条目 / 画布节点共用的字段；画布节点额外带坐标与 BFS 层级。 */
 export interface TopologyCatalogDevice {
   id: string
   name: string
@@ -1098,8 +1093,6 @@ export interface TopologyDetail {
   root_mode: 'auto' | 'manual'
   root_device_id: string | null
   resolved_root: string | null
-  /** 当前生效的树形布局方向；画布连线按实际坐标自适应路由，不依赖该字段 */
-  layout_direction: TopologyLayoutDirection
   created_at: string
   updated_at: string | null
   plane: string
@@ -1132,10 +1125,6 @@ export interface TopologyWriteResult {
   /** save_layout 复位为自动坐标的节点数 */
   unpinned?: number
   groups?: number
-  /** 切换方向后的结果：生效方向、保留下来的手动固定坐标数 */
-  layout_direction?: TopologyLayoutDirection
-  pinned_kept?: number
-  direction_changed?: boolean
 }
 
 export interface TopologyPayload {
@@ -1145,8 +1134,6 @@ export interface TopologyPayload {
   device_ids?: string[]
   root_mode?: 'auto' | 'manual'
   root_device_id?: string | null
-  /** 仅切换树形布局方向；后端只重排未固定节点，手动坐标不丢 */
-  layout_direction?: TopologyLayoutDirection
 }
 
 export interface TopologyNodePosition {

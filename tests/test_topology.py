@@ -1,12 +1,13 @@
 """自定义网络拓扑回归测试。
 
-覆盖：自动 / 手动根节点、BFS 树形分层、环路与孤立设备、坐标持久化与自愈、
-CRUD、单 VRF 平面约束和「全部 VRF」只读保护。每个用例独立临时库，
+覆盖：自动 / 手动根节点、BFS 生成树分层、单圈星型放射坐标、环路与孤立设备、
+坐标持久化与自愈、CRUD、单 VRF 平面约束和「全部 VRF」只读保护。每个用例独立临时库，
 不触碰项目根目录的 ipam.db。
 运行：.venv/bin/python -m unittest discover -s tests -v
 """
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 import unittest
@@ -463,7 +464,7 @@ class TopologyManualEditGuardTest(unittest.TestCase):
         self.assertIn("setConfirmRoot(true)", self.view)
         self.assertIn("<b>确认修改根节点？</b>", self.view)
         self.assertIn(
-            "个手动固定的坐标，所有节点按新的根设备重新生成树形布局，且不可撤销", self.view)
+            "个手动固定的坐标，所有节点按新的根设备重新生成星型布局，且不可撤销", self.view)
         self.assertIn("onClick={cancelRootChange}>取消</button>", self.view)
         self.assertIn("onClick={runRootChange}>确认修改</button>", self.view)
 
@@ -828,10 +829,12 @@ class TopologyAbcFeatureContractTest(unittest.TestCase):
         self.assertIn("pointer-events:none", wrap)
 
 
-class TopologyLayoutDirectionTest(unittest.TestCase):
-    """横向树 / 纵向树方向：布局坐标、方向持久化、切换保留手动坐标、复制与重排。
+class TopologyStarLayoutTest(unittest.TestCase):
+    """星型布局契约：后端只产出单圈中心辐射坐标，方向字段不再读写。
 
-    关键边界：切换方向不能像「改根节点」那样 reset_pinned 把用户摆好的坐标清掉。
+    树形 / 横向树整体移除后，布局固定为「根设备居中 + 其余设备均匀分布在同一圆周」；
+    但「手动拖动固定坐标」「重新布局复位」「改根节点清固定坐标」这些既有行为
+    不能回退；真实库里残留的 layout_direction 列也不应再暴露给前端。
     """
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -854,133 +857,153 @@ class TopologyLayoutDirectionTest(unittest.TestCase):
         finally:
             c.close()
 
-    def make(self, direction: str = "vertical") -> str:
+    def make(self, **kwargs) -> str:
         c = self.connect()
         try:
-            return topology.create_topology(c, {
-                "name": "方向测试", "vrf": "default",
-                "device_ids": self.devices(), "description": "",
-                "layout_direction": direction}, "admin")["id"]
+            payload = {"name": "星型布局", "vrf": "default",
+                       "device_ids": self.devices(), "description": ""}
+            payload.update(kwargs)
+            return topology.create_topology(c, payload, "admin")["id"]
         finally:
             c.close()
+
+    def _centers(self, lay: dict) -> dict[str, tuple[float, float]]:
+        """coords 里 x 是中心、y 是顶边；统一还原成中心点便于算半径与间距。"""
+        return {i: (xy[0], xy[1] + topology.NODE_H / 2)
+                for i, xy in lay["coords"].items()}
+
+    def _ring_radii(self, lay: dict) -> list[float]:
+        ccx = ccy = lay["width"] / 2
+        pts = self._centers(lay)
+        return [math.dist(pts[i], (ccx, ccy)) for i in pts if i != lay["root"]]
 
     # ---------------------------------------------------------------- 纯函数布局
-    def test_layout_vertical_and_horizontal_map_levels_to_different_axes(self) -> None:
+    def test_layout_is_single_ring_star(self) -> None:
+        links = [link("core", "a1"), link("core", "a2"), link("core", "a3"),
+                 link("a1", "b1")]
+        ids = ["core", "a1", "a2", "a3", "b1"]
+        lay = topology.layout(ids, links)
+        self.assertNotIn("direction", lay)
+        self.assertEqual(lay["root"], "core")
+        self.assertEqual(lay["levels"], [["core"], ["a1", "a2", "a3"], ["b1"]])
+        self.assertEqual(len(lay["coords"]), len(ids))
+        # 星型画布为正方形，且不小于最小画布
+        self.assertEqual(lay["width"], lay["height"])
+        self.assertGreaterEqual(lay["width"], topology.MIN_CANVAS)
+        ccx = ccy = lay["width"] / 2
+        pts = self._centers(lay)
+        # 根设备位于画布正中
+        self.assertAlmostEqual(pts["core"][0], ccx, places=1)
+        self.assertAlmostEqual(pts["core"][1], ccy, places=1)
+        # 其余设备均匀分布在同一个圆周上
+        radii = self._ring_radii(lay)
+        self.assertEqual(len(radii), len(ids) - 1)
+        self.assertGreaterEqual(radii[0], topology.MIN_RADIUS)
+        self.assertTrue(all(abs(r - radii[0]) < 0.2 for r in radii))
+        # 任意两节点中心距都大于一个节点宽度：单圈不会互相压住
+        for i, p in enumerate(ids):
+            for q in ids[i + 1:]:
+                self.assertGreater(math.dist(pts[p], pts[q]), topology.NODE_W)
+
+    def test_layout_manual_root_becomes_center(self) -> None:
         links = [link("core", "a1"), link("core", "a2"), link("a1", "b1")]
         ids = ["core", "a1", "a2", "b1"]
-        v = topology.layout(ids, links, direction="vertical")
-        h = topology.layout(ids, links, direction="horizontal")
-        self.assertEqual(v["direction"], "vertical")
-        self.assertEqual(h["direction"], "horizontal")
-        # 两种方向共用同一套 BFS / 生成树结果，只是把「层」映射到不同坐标轴
-        self.assertEqual(v["root"], h["root"])
-        self.assertEqual(v["parent"], h["parent"])
-        self.assertEqual(v["tree_edges"], h["tree_edges"])
-        self.assertEqual(v["levels"], h["levels"])
-        # 纵向：不同层 y 不同；横向：不同层 x 不同（根在最左）
-        v_rows = sorted({v["coords"][i][1] for i in ids})
-        h_cols = sorted({h["coords"][i][0] for i in ids})
-        self.assertEqual(len(v_rows), len(v["levels"]))
-        self.assertEqual(len(h_cols), len(h["levels"]))
-        for lv, layer in enumerate(v["levels"]):
-            self.assertTrue(all(v["coords"][i][1] == v_rows[lv] for i in layer))
-            self.assertTrue(all(h["coords"][i][0] == h_cols[lv] for i in layer))
-        self.assertEqual(h["coords"][h["root"]][0], h_cols[0])
+        lay = topology.layout(ids, links, root="b1")
+        self.assertEqual(lay["root"], "b1")
+        pts = self._centers(lay)
+        self.assertAlmostEqual(pts["b1"][0], lay["width"] / 2, places=1)
+        self.assertAlmostEqual(pts["b1"][1], lay["height"] / 2, places=1)
+        self.assertEqual(len(self._ring_radii(lay)), len(ids) - 1)
 
-    def test_layout_direction_is_normalized_and_empty_safe(self) -> None:
-        self.assertEqual(topology.layout(["a"], [], direction="HORIZONTAL")["direction"],
-                         "horizontal")
-        self.assertEqual(topology.layout(["a"], [], direction="bogus")["direction"],
-                         "vertical")
-        empty = topology.layout([], [], direction="horizontal")
-        self.assertEqual(empty["direction"], "horizontal")
+    def test_layout_radius_grows_with_device_count(self) -> None:
+        small = topology.layout([f"d{i}" for i in range(5)], [])
+        big = topology.layout([f"d{i}" for i in range(21)], [])
+        self.assertEqual(small["width"], small["height"])
+        self.assertEqual(small["width"], topology.MIN_CANVAS)
+        self.assertEqual(self._ring_radii(small)[0], topology.MIN_RADIUS)
+        self.assertGreater(big["width"], small["width"])
+        self.assertGreater(self._ring_radii(big)[0], topology.MIN_RADIUS)
+        # 半径变大后相邻节点仍不重叠
+        pts = self._centers(big)
+        ids = list(pts)
+        for i, p in enumerate(ids):
+            for q in ids[i + 1:]:
+                self.assertGreater(math.dist(pts[p], pts[q]), topology.NODE_W)
+
+    def test_layout_empty_is_safe_and_square(self) -> None:
+        empty = topology.layout([], [])
+        self.assertNotIn("direction", empty)
         self.assertEqual(empty["coords"], {})
+        self.assertIsNone(empty["root"])
+        self.assertEqual(empty["width"], empty["height"])
+        self.assertEqual(empty["width"], topology.MIN_CANVAS)
 
-    # ---------------------------------------------------------------- 持久化
-    def test_schema_has_layout_direction_column_with_vertical_default(self) -> None:
+    def test_layout_has_no_direction_parameter(self) -> None:
+        # 旧的 direction= 关键字必须彻底消失，避免残留横向分支被悄悄调用
+        with self.assertRaises(TypeError):
+            topology.layout(["a"], [], direction="horizontal")
+
+    # ---------------------------------------------------------------- API 契约
+    def test_detail_and_list_do_not_expose_direction(self) -> None:
+        tid = self.make()
         c = self.connect()
         try:
-            col = [r for r in c.execute("PRAGMA table_info(topologies)")
-                   if r[1] == "layout_direction"][0]
-            self.assertIn("vertical", str(col[4]))
+            detail = topology.get_topology(c, tid)
+            self.assertNotIn("layout_direction", detail)
+            items = topology.list_topologies(c)["items"]
+            self.assertEqual(len(items), 1)
+            self.assertNotIn("layout_direction", items[0])
+            self.assertIn("device_count", items[0])
         finally:
             c.close()
 
-    def test_create_and_detail_carry_direction(self) -> None:
-        tid = self.make("horizontal")
+    def test_direction_payload_is_ignored(self) -> None:
+        # 老前端 / 老客户端若仍带 layout_direction，后端不再读写、不再报错
+        tid = self.make(layout_direction="horizontal")
         c = self.connect()
         try:
-            self.assertEqual(c.execute(
-                "SELECT layout_direction FROM topologies WHERE id=?", (tid,)).fetchone()[0],
-                "horizontal")
-            self.assertEqual(topology.get_topology(c, tid)["layout_direction"], "horizontal")
-            self.assertIn("layout_direction", topology.list_topologies(c)["items"][0])
+            r = topology.update_topology(c, tid, {"layout_direction": "horizontal"}, "admin")
+            self.assertNotIn("direction_changed", r)
+            self.assertNotIn("layout_direction", r)
+            self.assertNotIn("layout_direction", topology.get_topology(c, tid))
         finally:
             c.close()
 
-    def test_create_without_direction_defaults_to_vertical(self) -> None:
+    def test_list_uses_explicit_columns(self) -> None:
+        # 老库可能残留 layout_direction 列；列表必须显式列查询，不再 SELECT *
+        tid = self.make()
         c = self.connect()
         try:
-            tid = topology.create_topology(c, {
-                "name": "默认方向", "vrf": "default",
-                "device_ids": self.devices(), "description": ""}, "admin")["id"]
-            self.assertEqual(topology.get_topology(c, tid)["layout_direction"], "vertical")
+            c.execute("ALTER TABLE topologies ADD COLUMN layout_direction TEXT "
+                      "NOT NULL DEFAULT 'horizontal'")
+            c.commit()
+            items = topology.list_topologies(c)["items"]
+            self.assertNotIn("layout_direction", items[0])
         finally:
             c.close()
 
-    # ---------------------------------------------------------------- 方向切换
-    def test_switch_direction_keeps_pinned_coordinates(self) -> None:
-        tid = self.make("vertical")
+    # ---------------------------------------------------------------- pinned 语义保持
+    def test_saved_coordinates_stay_pinned(self) -> None:
+        tid = self.make()
         c = self.connect()
         try:
             target = topology.get_topology(c, tid)["nodes"][0]["id"]
             topology.save_layout(c, tid,
                                  [{"device_id": target, "x": -321.0, "y": -123.0}], "admin")
-            r = topology.update_topology(c, tid, {"layout_direction": "horizontal"}, "admin")
-            self.assertTrue(r["direction_changed"])
-            self.assertEqual(r["layout_direction"], "horizontal")
-            self.assertEqual(r["pinned_kept"], 1)
             d = topology.get_topology(c, tid)
-            self.assertEqual(d["layout_direction"], "horizontal")
             p = next(n for n in d["nodes"] if n["id"] == target)
             self.assertEqual((p["x"], p["y"]), (-321.0, -123.0))
             self.assertEqual(p["pinned"], 1)
-            # 未固定节点确实按横向重排：出现多个层级列
-            self.assertGreater(len({n["x"] for n in d["nodes"]}), 1)
+            # 未固定节点仍按星型自动坐标排布（不会因结构改动被清掉）
+            auto = [n for n in d["nodes"] if not n["pinned"]]
+            self.assertTrue(auto)
+            self.assertTrue(all(n["x"] == n["auto_x"] and n["y"] == n["auto_y"]
+                                for n in auto))
         finally:
             c.close()
 
-    def test_switch_direction_without_pinned_reports_zero(self) -> None:
-        tid = self.make("vertical")
-        c = self.connect()
-        try:
-            r = topology.update_topology(c, tid, {"layout_direction": "horizontal"}, "admin")
-            self.assertEqual(r["pinned_kept"], 0)
-        finally:
-            c.close()
-
-    def test_unrelated_update_does_not_change_direction(self) -> None:
-        tid = self.make("horizontal")
-        c = self.connect()
-        try:
-            r = topology.update_topology(c, tid, {"name": "仅改名"}, "admin")
-            self.assertFalse(r["direction_changed"])
-            self.assertEqual(topology.get_topology(c, tid)["layout_direction"], "horizontal")
-        finally:
-            c.close()
-
-    def test_invalid_direction_falls_back_to_vertical(self) -> None:
-        tid = self.make("horizontal")
-        c = self.connect()
-        try:
-            r = topology.update_topology(c, tid, {"layout_direction": "nonsense"}, "admin")
-            self.assertEqual(r["layout_direction"], "vertical")
-            self.assertTrue(r["direction_changed"])
-        finally:
-            c.close()
-
-    def test_relayout_uses_current_direction(self) -> None:
-        tid = self.make("horizontal")
+    def test_relayout_restores_star_layout(self) -> None:
+        tid = self.make()
         c = self.connect()
         try:
             target = topology.get_topology(c, tid)["nodes"][0]["id"]
@@ -988,25 +1011,28 @@ class TopologyLayoutDirectionTest(unittest.TestCase):
                                  [{"device_id": target, "x": 999.0, "y": 999.0}], "admin")
             topology.relayout_topology(c, tid, "admin")
             d = topology.get_topology(c, tid)
-            self.assertEqual(d["layout_direction"], "horizontal")
             self.assertEqual(d["stats"]["pinned"], 0)
-            self.assertGreater(len({n["x"] for n in d["nodes"]}), 1)
+            self.assertNotIn(999.0, {n["x"] for n in d["nodes"]})
+            self.assertTrue(all(n["x"] == n["auto_x"] and n["y"] == n["auto_y"]
+                                for n in d["nodes"]))
         finally:
             c.close()
 
-    def test_duplicate_keeps_direction(self) -> None:
-        tid = self.make("horizontal")
+    def test_duplicate_stays_star_layout(self) -> None:
+        tid = self.make()
         c = self.connect()
         try:
             dup = topology.duplicate_topology(c, tid, "admin")
-            self.assertEqual(topology.get_topology(c, dup["id"])["layout_direction"],
-                             "horizontal")
+            d = topology.get_topology(c, dup["id"])
+            self.assertNotIn("layout_direction", d)
+            self.assertTrue(all(n["x"] == n["auto_x"] and n["y"] == n["auto_y"]
+                                for n in d["nodes"]))
         finally:
             c.close()
 
 
-class TopologyDirectionFrontendContractTest(unittest.TestCase):
-    """横向树 + 自适应连线：前端 / 类型 / API / 导出 / 后端落点的源码契约。"""
+class TopologyStarContractTest(unittest.TestCase):
+    """源码契约：树形 / 横向树已移除，改为单圈星型 + 直线连线。"""
     ROOT = Path(__file__).resolve().parents[1]
 
     def setUp(self) -> None:
@@ -1016,65 +1042,82 @@ class TopologyDirectionFrontendContractTest(unittest.TestCase):
         self.types = (self.ROOT / "frontend/src/types.ts").read_text(encoding="utf-8")
         self.dbpy = (self.ROOT / "backend/db.py").read_text(encoding="utf-8")
         self.topo = (self.ROOT / "backend/topology.py").read_text(encoding="utf-8")
+        self.app = (self.ROOT / "frontend/src/App.tsx").read_text(encoding="utf-8")
 
-    def test_shared_adaptive_edge_path_replaces_fixed_bottom_routing(self) -> None:
-        self.assertIn("function adaptiveEdgePath(a: TopologyNode, b: TopologyNode)", self.view)
+    def test_shared_straight_edge_path_replaces_orthogonal_routing(self) -> None:
+        self.assertIn("function straightEdgePath(a: TopologyNode, b: TopologyNode)", self.view)
         # 画布渲染与导出 SVG 必须共用同一个路由函数，避免两处路径逻辑再次分叉
-        self.assertEqual(self.view.count("adaptiveEdgePath(a, b)"), 2)
-        self.assertIn("const gapX = Math.abs(dx) - NODE_W", self.view)
-        self.assertIn("const gapY = Math.abs(dy) - NODE_H", self.view)
-        self.assertIn("labelX: midX", self.view)
-        self.assertIn("包围盒外侧通道", self.view)
-        # 旧的「固定父节点底部出线」三段折线已从两处彻底移除
+        self.assertEqual(self.view.count("straightEdgePath(a, b)"), 2)
+        self.assertIn("const halfW = NODE_W / 2, halfH = NODE_H / 2", self.view)
+        self.assertIn("const t = Math.min(", self.view)
+        self.assertIn("星型直线连线", self.view)
+        # 旧的自适应正交折线与固定父节点底部出线都已彻底移除
+        self.assertNotIn("adaptiveEdgePath", self.view)
+        self.assertNotIn("const gapX = Math.abs(dx) - NODE_W", self.view)
+        self.assertNotIn("包围盒外侧通道", self.view)
         self.assertNotIn("const py = parent.y + NODE_H", self.view)
         self.assertNotIn("V ${midY} H ${child.x} V ${child.y}", self.view)
 
-    def test_direction_switch_controls_and_pinned_notice(self) -> None:
-        self.assertIn('id="topo-direction-switch"', self.view)
-        self.assertIn('id="topo-direction-vertical"', self.view)
-        self.assertIn('id="topo-direction-horizontal"', self.view)
-        self.assertIn("const changeDirection = (direction: TopologyLayoutDirection)", self.view)
-        self.assertIn("api.setTopologyDirection(detail.id, direction)", self.view)
-        self.assertIn("个手动固定坐标已保留", self.view)
-        self.assertIn("连线自适应", self.view)
-        self.assertIn(".topo-direction{", self.css)
+    def test_star_markers_present(self) -> None:
+        # 导出 SVG 标题、工具栏 meta、属性面板与帮助文案都明确标注「星型」
+        self.assertIn("星型结构 · 直线连线", self.view)
+        self.assertIn("{' · 星型结构 · 直线连线'}", self.view)
+        self.assertIn('<Prop label="拓扑结构" value="星型（中心辐射）" />', self.view)
+        self.assertIn(
+            "自动布局为单圈星型（根设备居中，其余设备均匀分布在一圈），连线为直线", self.view)
+        self.assertIn("按链路关系生成单圈星型布局", self.topo)
+        self.assertIn(
+            "结构固定为单圈星型：根设备居中，其余设备均匀分布在同一个圆周上", self.topo)
+        self.assertIn("自动生成单圈星型网络拓扑", self.app)
+        self.assertIn("自动星型布局不受影响", self.dbpy)
 
-    def test_direction_type_and_api_contract(self) -> None:
-        self.assertIn("export type TopologyLayoutDirection = 'vertical' | 'horizontal'",
-                      self.types)
-        self.assertIn("layout_direction: TopologyLayoutDirection", self.types)
-        self.assertIn("layout_direction?: TopologyLayoutDirection", self.types)
-        self.assertIn("pinned_kept?: number", self.types)
-        self.assertIn("direction_changed?: boolean", self.types)
-        self.assertIn("setTopologyDirection:", self.api)
+    def test_direction_ui_is_gone(self) -> None:
+        banned = [
+            "topo-direction-switch", "topo-direction-vertical",
+            "topo-direction-horizontal", "topo-create-direction",
+            "const changeDirection", "api.setTopologyDirection",
+            "layout_direction", "TopologyLayoutDirection", "横向树", "布局方向",
+            "纵向树", "连线自适应", "adaptiveEdgePath",
+            "个手动固定坐标已保留",
+        ]
+        for token in banned:
+            self.assertNotIn(token, self.view, f"编辑页仍残留方向控件：{token}")
+        self.assertNotIn(".topo-direction{", self.css)
 
-    def test_create_dialog_defaults_to_horizontal(self) -> None:
-        self.assertIn('id="topo-create-direction"', self.view)
-        self.assertIn("layout_direction: 'horizontal',", self.view)
-        self.assertIn("layout_direction: form.layout_direction", self.view)
-        self.assertIn("横向树 · 根在左", self.view)
+    def test_direction_type_and_api_are_gone(self) -> None:
+        for token in ["TopologyLayoutDirection", "layout_direction",
+                      "pinned_kept", "direction_changed", "setTopologyDirection"]:
+            self.assertNotIn(token, self.types, f"types.ts 仍残留：{token}")
+            self.assertNotIn(token, self.api, f"api.ts 仍残留：{token}")
 
-    def test_undo_snapshot_includes_direction(self) -> None:
-        self.assertIn("layout_direction: TopologyLayoutDirection", self.view)
-        self.assertIn("layout_direction: detail?.layout_direction ?? 'vertical'", self.view)
-        self.assertIn("detail.layout_direction !== snap.layout_direction", self.view)
-        self.assertIn("layout_direction: snap.layout_direction", self.view)
-
-    def test_export_svg_and_overview_mention_direction(self) -> None:
-        self.assertIn("连线自适应路由", self.view)
-        self.assertIn("布局方向", self.view)
-        self.assertIn("<Prop label=\"布局方向\"", self.view)
-
-    def test_backend_direction_contract(self) -> None:
-        self.assertIn('''("topologies", "layout_direction", "TEXT NOT NULL DEFAULT 'vertical'")''',
-                      self.dbpy)
-        self.assertIn("def layout(device_ids: list[str], links: list[dict], root: str | None = None,",
+    def test_backend_has_only_star_layout(self) -> None:
+        self.assertIn(
+            "def layout(device_ids: list[str], links: list[dict], root: str | None = None) -> dict:",
+            self.topo)
+        self.assertIn("others = [i for i in ids if i != chosen]", self.topo)
+        self.assertIn("ang = -math.pi / 2 + 2 * math.pi * idx / n", self.topo)
+        self.assertIn("coords[did] = (round(x, 1), round(y, 1))", self.topo)
+        self.assertIn('"width": size, "height": size', self.topo)
+        for token in ["ORIGIN_Y", "ROW_GAP", "COL_GAP", "ORIGIN_X", "MIN_HEIGHT",
+                      "horizontal", "layout_direction", "direction_changed",
+                      "pinned_kept", "DIRECTIONS", "'direction': direction"]:
+            self.assertNotIn(token, self.topo, f"topology.py 仍残留：{token}")
+        self.assertNotIn("layout_direction", self.dbpy)
+        self.assertNotIn("TEXT NOT NULL DEFAULT 'vertical'", self.dbpy)
+        # 列表改为显式列，避免老库残留列被 SELECT * 暴露给前端
+        self.assertIn("SELECT t.id,t.name,t.description,t.vrf,t.root_mode,t.root_device_id,",
                       self.topo)
-        self.assertIn('horizontal = d == "horizontal"', self.topo)
-        self.assertIn("direction_changed = direction != old_direction", self.topo)
-        self.assertIn("pinned_kept", self.topo)
+        self.assertIn("AS device_count FROM topologies t", self.topo)
         self.assertIn("reset_pinned=root_changed", self.topo)
-        self.assertIn('"layout_direction": direction', self.topo)
+
+    def test_readme_describes_star_layout(self) -> None:
+        readme = (self.ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("单圈星型 / 直线连线", readme)
+        self.assertIn("单圈星型与直线连线", readme)
+        for token in ["纵向与横向树切换", "布局方向与连线自适应", "新建拓扑默认横向",
+                      "layout_direction", "横向树切换", "纵向树与连线自适应",
+                      "自动生成树形拓扑", "树形连线"]:
+            self.assertNotIn(token, readme, f"README 仍残留旧说明：{token}")
 
 
 if __name__ == "__main__":

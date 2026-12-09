@@ -3,11 +3,10 @@
 设计要点：
   * 每张拓扑绑定单一 VRF 地址平面，避免跨平面连线含义不清；
   * 拓扑只存「包含哪些设备」和「每个节点的坐标」，不复制任何链路数据。
-    设备或链路变更后重新打开，连线与树形结构自动同步；
-  * 自动树形布局以连接度最高的设备为根（可手动指定），BFS 分层、正交连线，
-    环路按生成树处理，非生成树链路标记为 extra，孤立设备单独排一层；
-  * layout_direction 控制树的方向：vertical 根在上逐层向下（存量默认），
-    horizontal 根在左、同层垂直排开、逐层向右；切换方向只重排未固定节点；
+    设备或链路变更后重新打开，连线与星型结构自动同步；
+  * 自动布局以连接度最高的设备为中心（可手动指定根设备）；BFS 仍用于判定
+    生成树 / 附加链路 / 层级 / 孤立设备，但坐标改为单圈星型放射排布；
+  * 结构固定为单圈星型：根设备居中，其余设备均匀分布在同一个圆周上；
   * pinned=1 的节点是用户拖出来的坐标，链路变化时不覆盖；pinned=0 的节点
     每次打开都按当前链路重新取自动坐标。「重新布局」清除全部固定标记。
 """
@@ -21,29 +20,15 @@ from collections import defaultdict, deque
 
 from . import assets, auth, db
 
-COL_GAP = 190
-ROW_GAP = 120
-ORIGIN_Y = 70
-ORIGIN_X = 90
-MIN_WIDTH = 900
-MIN_HEIGHT = 560
+# 与前端 NODE_W / NODE_H 保持一致：coords 里的 x 是节点中心，y 是顶边
+NODE_W = 150
+NODE_H = 46
+MIN_CANVAS = 900   # 画布最小宽 / 高；星型画布为正方形
+MIN_RADIUS = 260   # 单圈最小半径
+RING_GAP = 60      # 相邻节点之外额外留出的间隙，避免矩形互相压住
+CANVAS_PAD = 70    # 圆周节点外侧的画布留白
 MAX_NAME = 60
 MAX_DESC = 500
-DIRECTIONS = ("vertical", "horizontal")
-
-
-def _direction_value(raw) -> str:
-    """方向值归一化：非法 / 空值一律回退纵向，避免脏数据把布局打乱。"""
-    value = str(raw or "").strip().lower()
-    return value if value in DIRECTIONS else "vertical"
-
-
-def _direction(topo: sqlite3.Row) -> str:
-    """从 topologies 行读方向；老库尚未迁移到该列时回退纵向。"""
-    try:
-        return _direction_value(topo["layout_direction"])
-    except (KeyError, IndexError):
-        return "vertical"
 
 
 def _id() -> str:
@@ -129,16 +114,13 @@ def _clean_ids(raw) -> list[str]:
     return out
 
 
-def layout(device_ids: list[str], links: list[dict], root: str | None = None,
-           direction: str = "vertical") -> dict:
-    """按链路关系生成树形布局；纯函数，便于单测直接调用。
+def layout(device_ids: list[str], links: list[dict], root: str | None = None) -> dict:
+    """按链路关系生成单圈星型布局；纯函数，便于单测直接调用。
 
-    direction=vertical   根在上、同层水平展开、逐层向下（存量拓扑默认）；
-    direction=horizontal 根在左、同层垂直排开、逐层向右。
-    两种方向共用同一套 BFS 分层 / 生成树结果，只是把「层」映射到不同坐标轴。
+    中心是根设备（默认取连接度最高，可手动指定），其余设备按输入顺序均匀分布
+    在同一个圆周上；BFS 的 parent / depth / tree_edges / levels / isolated 仍照常
+    计算并保留，只是坐标不再按层展开。半径随设备数增大，保证相邻节点不重叠。
     """
-    d = _direction_value(direction)
-    horizontal = d == "horizontal"
     adj: dict[str, list[str]] = defaultdict(list)
     for link in links:
         a, b = link["local_device_id"], link["remote_device_id"]
@@ -153,9 +135,7 @@ def layout(device_ids: list[str], links: list[dict], root: str | None = None,
     if not ids:
         return {"root": None, "coords": {}, "parent": {}, "depth": {},
                 "tree_edges": set(), "isolated": [], "levels": [],
-                "width": ORIGIN_X + 2 * COL_GAP + 240 if horizontal else MIN_WIDTH,
-                "height": MIN_HEIGHT if horizontal else 240,
-                "direction": d}
+                "width": MIN_CANVAS, "height": MIN_CANVAS}
 
     degrees = {i: len(adj.get(i, [])) for i in ids}
     chosen = root if root in ids else min(ids, key=lambda i: (-degrees.get(i, 0), str(i)))
@@ -188,30 +168,29 @@ def layout(device_ids: list[str], links: list[dict], root: str | None = None,
             parent[i] = None
             depth[i] = len(levels) - 1
 
-    widest = max(len(layer) for layer in levels)
-    coords: dict[str, tuple[float, float]] = {}
-    if horizontal:
-        # 层号推进 x，同层设备在 y 方向围绕中线展开；画布高度由最宽层决定
-        height = max(MIN_HEIGHT, widest * ROW_GAP + 160)
-        width = ORIGIN_X + len(levels) * COL_GAP + 240
-        for level, layer in enumerate(levels):
-            count = len(layer)
-            for idx, did in enumerate(layer):
-                x = ORIGIN_X + level * COL_GAP
-                y = height / 2 + (idx - (count - 1) / 2) * ROW_GAP
-                coords[did] = (round(x, 1), round(y, 1))
+    # 单圈星型：中心 1 台 + 圆周上其余设备。相邻节点中心弦长 = 2R·sin(π/n)，
+    # 要求它至少能放下一个节点宽度 + 间隙，设备越多半径越大。
+    others = [i for i in ids if i != chosen]
+    n = len(others)
+    if n <= 1:
+        radius = MIN_RADIUS
     else:
-        width = max(MIN_WIDTH, widest * COL_GAP + 160)
-        height = ORIGIN_Y + len(levels) * ROW_GAP + 100
-        for level, layer in enumerate(levels):
-            count = len(layer)
-            for idx, did in enumerate(layer):
-                x = width / 2 + (idx - (count - 1) / 2) * COL_GAP
-                coords[did] = (round(x, 1), round(ORIGIN_Y + level * ROW_GAP, 1))
+        need = (NODE_W + RING_GAP) / (2 * math.sin(math.pi / n))
+        radius = max(MIN_RADIUS, math.ceil(need / 10) * 10)
+    size = max(MIN_CANVAS, math.ceil(2 * (radius + NODE_W / 2 + CANVAS_PAD) / 10) * 10)
+    ccx = ccy = size / 2
+    coords: dict[str, tuple[float, float]] = {
+        chosen: (round(ccx, 1), round(ccy - NODE_H / 2, 1)),
+    }
+    for idx, did in enumerate(others):
+        ang = -math.pi / 2 + 2 * math.pi * idx / n
+        x = ccx + radius * math.cos(ang)
+        y = ccy + radius * math.sin(ang) - NODE_H / 2
+        coords[did] = (round(x, 1), round(y, 1))
     return {
         "root": chosen, "coords": coords, "parent": parent, "depth": depth,
         "tree_edges": tree_edges, "isolated": isolated, "levels": levels,
-        "width": width, "height": height, "direction": d,
+        "width": size, "height": size,
     }
 
 
@@ -235,8 +214,8 @@ def _sync_members(conn: sqlite3.Connection, topo: sqlite3.Row, device_ids: list[
     else:
         conn.execute("DELETE FROM topology_nodes WHERE topology_id=?", (topo_id,))
     links = _links(conn, set(device_ids))
-    # 方向取自 topologies 行；切换方向后未固定节点按新方向重排，pinned 坐标原样保留
-    lay = layout(device_ids, links, root, _direction(topo))
+    # 单圈星型：未固定节点每次都按当前链路重新排布，pinned 坐标原样保留
+    lay = layout(device_ids, links, root)
     for did in device_ids:
         x, y = lay["coords"][did]
         conn.execute("INSERT OR IGNORE INTO topology_nodes(topology_id,device_id,x,y,pinned) "
@@ -279,7 +258,10 @@ def _group_rows(conn: sqlite3.Connection, topo_id: str) -> list[dict]:
 
 def list_topologies(conn: sqlite3.Connection) -> dict:
     plane = db.current_vrf()
-    sql = ("SELECT t.*, (SELECT COUNT(*) FROM topology_nodes n WHERE n.topology_id=t.id) "
+    # 显式列：老库可能残留树方向字段，列表契约不再暴露它
+    sql = ("SELECT t.id,t.name,t.description,t.vrf,t.root_mode,t.root_device_id,"
+           "t.created_at,t.updated_at, "
+           "(SELECT COUNT(*) FROM topology_nodes n WHERE n.topology_id=t.id) "
            "AS device_count FROM topologies t")
     args: list = []
     if plane != db.ALL_VRFS:
@@ -310,8 +292,7 @@ def get_topology(conn: sqlite3.Connection, topo_id: str) -> dict:
     selected = [r["device_id"] for r in node_rows if r["device_id"] in devices]
     links = _links(conn, set(selected))
     root = str(topo["root_device_id"] or "") if topo["root_mode"] == "manual" else None
-    direction = _direction(topo)
-    lay = layout(selected, links, root, direction)
+    lay = layout(selected, links, root)
     saved = {r["device_id"]: r for r in node_rows}
     nodes = []
     for did in selected:
@@ -337,7 +318,6 @@ def get_topology(conn: sqlite3.Connection, topo_id: str) -> dict:
         "id": topo["id"], "name": topo["name"], "description": topo["description"],
         "vrf": topo["vrf"], "root_mode": topo["root_mode"],
         "root_device_id": topo["root_device_id"], "resolved_root": lay["root"],
-        "layout_direction": direction,
         "created_at": topo["created_at"], "updated_at": topo["updated_at"],
         "plane": plane, "writable": plane != db.ALL_VRFS and plane == topo["vrf"],
         "vrfs": _planes(conn),
@@ -375,7 +355,6 @@ def create_topology(conn: sqlite3.Connection, payload: dict, actor: str | None =
     if plane != db.ALL_VRFS and plane != vrf:
         raise ValueError(f"当前顶栏地址平面为「{plane}」，请先切换后再新建「{vrf}」的拓扑")
     device_ids = _clean_ids(payload.get("device_ids"))
-    direction = _direction_value(payload.get("layout_direction"))
     root_mode = "manual" if payload.get("root_mode") == "manual" else "auto"
     root_device_id = str(payload.get("root_device_id") or "").strip() or None
     if root_mode == "manual" and not root_device_id:
@@ -387,8 +366,8 @@ def create_topology(conn: sqlite3.Connection, payload: dict, actor: str | None =
     try:
         conn.execute(
             "INSERT INTO topologies(id,name,description,vrf,root_mode,root_device_id,"
-            "layout_direction,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,NULL)",
-            (topo_id, name, description, vrf, root_mode, root_device_id, direction, db.now()))
+            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL)",
+            (topo_id, name, description, vrf, root_mode, root_device_id, db.now()))
         topo = _row(conn, topo_id)
         _sync_members(conn, topo, device_ids)
         db.audit(conn, "topology.create", "-", f"新建拓扑图 {name}（{len(device_ids)} 台设备）", vrf=vrf)
@@ -397,7 +376,7 @@ def create_topology(conn: sqlite3.Connection, payload: dict, actor: str | None =
         conn.rollback()
         raise
     return {"id": topo_id, "name": name, "vrf": vrf,
-            "device_count": len(device_ids), "layout_direction": direction}
+            "device_count": len(device_ids)}
 
 
 def update_topology(conn: sqlite3.Connection, topo_id: str, payload: dict,
@@ -421,33 +400,18 @@ def update_topology(conn: sqlite3.Connection, topo_id: str, payload: dict,
     if root_mode == "manual" and not root_device_id:
         raise ValueError("手动指定根设备时请选择一台设备")
     root_changed = (root_mode != topo["root_mode"] or root_device_id != topo["root_device_id"])
-    old_direction = _direction(topo)
-    direction = (_direction_value(payload.get("layout_direction"))
-                 if "layout_direction" in payload else old_direction)
-    direction_changed = direction != old_direction
-    # 方向切换刻意不 reset_pinned：_sync_members 只读新方向重排 pinned=0 的节点，
-    # 手动拖好的固定坐标原样保留（与「改根节点」会清坐标的行为明确区分）。
-    pinned_kept = (conn.execute(
-        "SELECT COUNT(*) FROM topology_nodes WHERE topology_id=? AND pinned=1",
-        (topo_id,)).fetchone()[0] if direction_changed else 0)
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute("UPDATE topologies SET name=?,description=?,root_mode=?,root_device_id=?,"
-                     "layout_direction=?,updated_at=? WHERE id=?",
-                     (name, description, root_mode, root_device_id, direction, db.now(), topo_id))
+                     "updated_at=? WHERE id=?",
+                     (name, description, root_mode, root_device_id, db.now(), topo_id))
         _sync_members(conn, _row(conn, topo_id), device_ids, reset_pinned=root_changed)
         db.audit(conn, "topology.update", "-", f"编辑拓扑图 {name}", vrf=topo["vrf"])
-        if direction_changed:
-            db.audit(conn, "topology.direction", "-",
-                     f"切换拓扑图 {name} 为{'横向' if direction == 'horizontal' else '纵向'}树，"
-                     f"保留 {pinned_kept} 个手动固定坐标", vrf=topo["vrf"])
         conn.commit()
     except Exception:
         conn.rollback()
         raise
-    return {"id": topo_id, "name": name, "device_count": len(device_ids),
-            "layout_direction": direction, "pinned_kept": pinned_kept,
-            "direction_changed": direction_changed}
+    return {"id": topo_id, "name": name, "device_count": len(device_ids)}
 
 
 def relayout_topology(conn: sqlite3.Connection, topo_id: str,
@@ -668,9 +632,9 @@ def duplicate_topology(conn: sqlite3.Connection, topo_id: str,
     try:
         conn.execute(
             "INSERT INTO topologies(id,name,description,vrf,root_mode,root_device_id,"
-            "layout_direction,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,NULL)",
+            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL)",
             (new_id, name, topo["description"], topo["vrf"], topo["root_mode"],
-             topo["root_device_id"], _direction(topo), db.now()))
+             topo["root_device_id"], db.now()))
         conn.execute(
             "INSERT INTO topology_nodes(topology_id,device_id,x,y,pinned,group_id) "
             "SELECT ?,device_id,x,y,pinned,group_id FROM topology_nodes WHERE topology_id=?",
