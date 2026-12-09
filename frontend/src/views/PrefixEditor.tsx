@@ -88,7 +88,11 @@ export default function PrefixEditor({ state, prefixes, vrfs, onClose, onSaved, 
     setForm(f => ({ ...f, [key]: value }))
 
   const parentOptions = useMemo(() => prefixes.filter(p => {
-    if (p.kind === 'subnet' || p.cidr === target?.cidr) return false
+    if (p.cidr === target?.cidr) return false
+    // 编辑既有节点时，当前父前缀即使是「子网划分」写入的可分配子网也必须留在选项里，
+    // 否则受控 <select> 的 value 与选项不匹配，会显示成别的前缀并误导用户。
+    // 其它 subnet 仍不可选，与后端「新建 / 改父前缀禁止挂到 subnet 下」的规则一致。
+    if (p.kind === 'subnet' && !(target && p.cidr === target.parent_cidr)) return false
     return !(target && cidrContains(target.cidr, p.cidr))
   }), [prefixes, target])
 

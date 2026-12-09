@@ -890,6 +890,22 @@ tbody tr:last-child td{border-bottom:none}
   opacity:.65;flex:none}
 .rack-unplaced-foot{margin-top:10px;padding-top:9px;border-top:1px solid var(--border);
   font-size:10px;line-height:1.6;color:var(--text-3)}
+/* ---------------- 拖动下架：机柜内设备 → 右侧「未上架设备」面板 ---------------- */
+/* Card 不透传拖放事件，外层 wrapper 承载 dragover / dragleave / drop */
+.rack-unplaced-drop-wrap{position:relative}
+.rack-unplaced-card.unmount-drop-active{border-color:var(--blue);
+  box-shadow:0 0 0 3px rgba(24,95,165,.18)}
+.rack-unmount-hint{margin-bottom:10px;padding:14px 12px;border:2px dashed var(--blue);
+  border-radius:8px;background:var(--blue-50);text-align:center}
+.rack-unmount-hint-title{font-size:13px;font-weight:700;color:var(--blue-800)}
+.rack-unmount-hint-meta{margin-top:5px;font-size:10px;line-height:1.6;color:var(--text-2)}
+.rack-unmount-confirm{margin-bottom:10px;padding:10px 11px;border:1px solid #F0C9C6;
+  border-radius:8px;background:var(--red-50)}
+.rack-unmount-confirm-text{display:flex;flex-direction:column;gap:4px;
+  font-size:11px;line-height:1.65;color:var(--text-2)}
+.rack-unmount-confirm-text b{color:var(--blue-800)}
+.rack-unmount-confirm-text>b{font-size:12px;color:var(--red)}
+.rack-unmount-confirm-actions{display:flex;gap:8px;margin-top:9px}
 /* 拖未上架设备时：可落位的空闲 U 位用绿色虚线高亮，当前 hover 格再强化。
    放在机柜槽位规则之后，保证同特异性下覆盖 :hover 的浅蓝底色。 */
 .rack-slot.rack-slot-detail.unplaced-target{background:#F2FBF6;

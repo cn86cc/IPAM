@@ -81,12 +81,24 @@ def _plane(vrf=None) -> str:
     return value
 
 
+def _existing_parent_cidr(conn, cidr: str | None, vrf: str) -> str | None:
+    """取既有节点在指定平面当前登记的父前缀；节点不存在或无父前缀返回 None。"""
+    if not cidr:
+        return None
+    cond, args = db.vrf_sql(vrf, joiner="AND")
+    row = conn.execute("SELECT parent_cidr FROM prefixes WHERE cidr=?" + cond,
+                       [cidr] + args).fetchone()
+    return (row["parent_cidr"] or None) if row else None
+
+
 def _validate(conn, cidr: str, current: str | None, parent: str | None, kind: str,
               vrf=None, target_vrf: str | None = None) -> dict:
     """编辑 / 新建 / 预检共用的规则引擎。
 
     vrf = 当前节点所在的源平面；target_vrf = 变更后所属平面（默认同源）。
     重叠检查在目标平面内执行，引用与子树检查在源平面内执行。
+    「父前缀不能是可分配子网」只对新建 / 主动改父前缀生效；编辑既有节点且
+    父子关系未变（「子网划分」写入的 subnet → subnet 嵌套）时豁免。
     """
     src = _plane(vrf)
     dst = target_vrf or src
@@ -116,12 +128,21 @@ def _validate(conn, cidr: str, current: str | None, parent: str | None, kind: st
                             [parent] + dst_args).fetchone()
         if prow is None:
             issues.append(f"父前缀 {parent} 不存在于 {dst} 地址平面")
-        elif prow["kind"] == "subnet":
-            issues.append("父前缀不能是可分配子网")
-        elif parent == cidr:
-            issues.append("父前缀不能指向自身")
-        elif not domain.contains(parent, cidr):
-            issues.append(f"{cidr} 不被父前缀 {parent} 包含")
+        else:
+            # 拆成独立检查：原 elif 链会让 subnet 分支掩盖「指向自身 / 不被包含」这两种
+            # 更准确的报错，改 CIDR 越出父网段时也能被正确拦下。
+            if parent == cidr:
+                issues.append("父前缀不能指向自身")
+            elif not domain.contains(parent, cidr):
+                issues.append(f"{cidr} 不被父前缀 {parent} 包含")
+            # 「子网划分」允许对可分配子网继续等分，库里因此会存在 subnet → subnet 的
+            # 既有嵌套关系。这类节点是系统自己写进去的，编辑名称 / 站点 / VLAN / 备注，
+            # 或改 CIDR 但父子关系不变时，必须放行；否则写进去的数据过不了自己的校验。
+            # 新建、或编辑时主动把父前缀改成另一个子网，仍按原规则拒绝，保持
+            # 「可分配子网是地址分配叶子」的约束不被破坏。
+            elif (prow["kind"] == "subnet"
+                  and parent != _existing_parent_cidr(conn, current, src)):
+                issues.append("父前缀不能是可分配子网")
         if current and domain.contains(current, parent):
             issues.append("不能把节点迁移到自己的子前缀下")
     elif kind != "root":

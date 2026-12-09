@@ -193,6 +193,43 @@ class RackUnplacedTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "汇总视图"):
             self.update("DEV-0002", rack_id=None, rack_u=None)
 
+    def test_drag_unmount_closed_loop_keeps_height_and_stats(self) -> None:
+        """拖动下架完整闭环：上架 3U → 拖到右侧面板下架 → 再拖回左侧上架。
+
+        与设备清单「下架」按钮同一写路径，只清 rack_id / rack_u；统计、字段、
+        多 U 高度都要能原样回来，保证下架是可逆操作。
+        """
+        before = self.detail()["stats"]["used"]
+        self.create_unplaced("DEV-U-04", u_height=3)
+        self.update("DEV-U-04", rack_id="RACK-A3-01", rack_u=20, u_height=3)
+        mounted = self.detail()
+        self.assertEqual(mounted["stats"]["used"], before + 3)
+        row = next(x for x in mounted["devices"] if x["id"] == "DEV-U-04")
+        self.assertEqual(assets.u_interval(row), (20, 22))
+
+        self.update("DEV-U-04", rack_id=None, rack_u=None)
+        after = self.detail()
+        self.assertEqual(after["stats"]["used"], before)
+        self.assertIn("DEV-U-04", [x["id"] for x in after["unplaced_devices"]])
+        self.assertNotIn("DEV-U-04", [x["id"] for x in after["devices"]])
+        u = next(x for x in after["unplaced_devices"] if x["id"] == "DEV-U-04")
+        self.assertEqual(u["u_height"], 3)
+        self.assertEqual(u["vrf"], "default")
+        self.assertEqual(u["owner"], "网络组 · 赵强")
+        c = self.connect()
+        try:
+            r = dict(c.execute(
+                "SELECT rack_id, rack_u FROM asset_devices WHERE id='DEV-U-04'").fetchone())
+        finally:
+            c.close()
+        self.assertIsNone(r["rack_id"])
+        self.assertIsNone(r["rack_u"])
+
+        self.update("DEV-U-04", rack_id="RACK-A3-01", rack_u=20, u_height=3)
+        remounted = next(x for x in self.detail()["devices"] if x["id"] == "DEV-U-04")
+        self.assertEqual(assets.u_interval(remounted), (20, 22))
+        self.assertEqual(self.detail()["stats"]["used"], before + 3)
+
     # ------------------------------------------------------------ 前端源码
 
     def test_frontend_source_has_drag_guards(self) -> None:
@@ -212,3 +249,73 @@ class RackUnplacedTest(unittest.TestCase):
         self.assertIn("{ rack_id: null, rack_u: null }", view)
         self.assertIn("kind === 'devices' && !!row.rack_id", view)
         self.assertLess(view.index("asset-unmount-"), view.index(">编辑</button>"))
+
+
+class RackUnmountDragFrontendTest(unittest.TestCase):
+    """机柜页「机柜内设备 → 右侧未上架面板」拖动下架的前端契约。
+
+    重点验证三件事：三类拖动态严格分离、松开只弹二次确认不写库、
+    确认后复用设备清单同一条下架写路径（不新增后端接口）。
+    """
+    def setUp(self) -> None:
+        self.view = (ROOT / "frontend/src/views/RackDetailView.tsx").read_text(encoding="utf-8")
+        self.css = (ROOT / "frontend/src/styles.css").read_text(encoding="utf-8")
+
+    def test_mounted_drag_source_mime_is_distinct(self) -> None:
+        """反向拖动用独立 MIME，与上架 / 改位两条写路径不能串线。"""
+        self.assertIn("application/x-ipam-mounted", self.view)
+        self.assertIn("application/x-ipam-unplaced", self.view)
+        self.assertIn("e.dataTransfer.setData('application/x-ipam-mounted', occ.id)", self.view)
+        # 只在可下架时才挂反向标记：只读账号 / 'all' 汇总视图不设置
+        self.assertIn("if (canUnmount) {", self.view)
+
+    def test_drop_handler_only_opens_confirm_bar(self) -> None:
+        """二次确认：松开鼠标只弹确认条，绝不直接写库。"""
+        drop = self.view[self.view.index("function handleUnmountDrop"):
+                         self.view.index("async function runUnmount")]
+        self.assertIn("setUnmountCandidate({", drop)
+        self.assertIn("if (!id || !canUnmount) return", drop)
+        self.assertNotIn("api.updateAsset", drop)
+
+    def test_confirm_bar_writes_only_two_fields(self) -> None:
+        """确认后仍只清 rack_id / rack_u，不提交高度等其它字段。"""
+        self.assertIn('id="rack-unmount-confirm"', self.view)
+        self.assertIn('id="rack-unmount-confirm-ok"', self.view)
+        self.assertIn('id="rack-unmount-confirm-cancel"', self.view)
+        self.assertIn("onClick={() => { void runUnmount() }}", self.view)
+        self.assertIn("onClick={() => setUnmountCandidate(null)}", self.view)
+        run = self.view[self.view.index("async function runUnmount"):
+                        self.view.index("function openRackIdEditor")]
+        self.assertIn("if (!cand || !canUnmount || busy) return", run)
+        self.assertIn(
+            "await api.updateAsset('devices', cand.id, { rack_id: null, rack_u: null })", run)
+        self.assertNotIn("u_height:", run)
+
+    def test_confirm_bar_survives_dragend(self) -> None:
+        """dragend 紧跟 drop 触发，endDrag 不能把确认条一起清掉。"""
+        end = self.view[self.view.index("function endDrag()"):
+                        self.view.index("function focusDevice")]
+        self.assertIn("setUnmountHover(false)", end)
+        self.assertNotIn("setUnmountCandidate", end)
+
+    def test_drop_wrap_and_highlight_styles(self) -> None:
+        """Card 不透传拖放事件，外层 wrapper + 放置区高亮样式必须齐全。"""
+        self.assertIn("rack-unplaced-drop-wrap", self.view)
+        self.assertIn("onDragOver={handleUnmountDragOver}", self.view)
+        self.assertIn("onDragLeave={handleUnmountDragLeave}", self.view)
+        self.assertIn("onDrop={handleUnmountDrop}", self.view)
+        self.assertIn("unmount-drop-active", self.view)
+        self.assertIn("rack-unmount-hint", self.view)
+        self.assertIn("↓ 松开即可下架", self.view)
+        for cls in (".rack-unplaced-drop-wrap", ".rack-unplaced-card.unmount-drop-active",
+                    ".rack-unmount-hint{", ".rack-unmount-confirm{",
+                    ".rack-unmount-confirm-actions"):
+            self.assertIn(cls, self.css)
+
+    def test_guard_and_copy(self) -> None:
+        """门控与文案：只读 / 汇总视图禁用，页面提示同步说明下架入口。"""
+        self.assertIn("const canPlace = isAdmin && writable", self.view)
+        self.assertIn("const canUnmount = canPlace", self.view)
+        self.assertIn("if (!canUnmount) return", self.view)
+        self.assertIn("或拖到右侧「未上架设备」面板下架", self.view)
+        self.assertIn("上架 / 下架需要在具体 VRF 地址平面下由管理员操作。", self.view)

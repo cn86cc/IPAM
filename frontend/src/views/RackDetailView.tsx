@@ -62,6 +62,13 @@ export default function RackDetailView({
   /** 右侧「未上架设备」清单正在拖动的编号。与机柜内 dragId 严格分离：
    *  前者走 updateAsset 上架，后者走 moveRackDevice 改位，两条写路径不能混用。 */
   const [unplacedDragId, setUnplacedDragId] = useState<string | null>(null)
+  /** 机柜内设备正拖向右侧「未上架设备」面板：整张卡片高亮成放置区。 */
+  const [unmountHover, setUnmountHover] = useState(false)
+  /** 拖动下架的待确认设备：松开鼠标后先弹页面内确认条，确认后才写库。
+   *  dragend 紧跟 drop 触发，必须独立于 endDrag 保留，否则确认条会一闪而过。 */
+  const [unmountCandidate, setUnmountCandidate] = useState<{
+    id: string; name: string; u: number; height: number
+  } | null>(null)
   const [rackIdEditor, setRackIdEditor] = useState(false)
   const [rackIdDraft, setRackIdDraft] = useState('')
   const [rackIdError, setRackIdError] = useState('')
@@ -78,6 +85,8 @@ export default function RackDetailView({
   const unplaced = data?.unplaced_devices ?? []
   const writable = data?.writable ?? false
   const canPlace = isAdmin && writable
+  /** 下架与上架共用同一门控：只读账号 / 'all' 跨平面对比视图都不允许写设备落位。 */
+  const canUnmount = canPlace
   const showUnplacedTargets = !!unplacedDragId
 
   /** 多 U 设备按连续区间铺到每一个 U 位；top = 该设备在「U 降序」网格中的首行，
@@ -191,13 +200,13 @@ export default function RackDetailView({
     setMoveHint('')
   }
 
-  /** 拖放结束：清掉拖动态与面板，但保留 moveHint。
-   *  dragend 紧跟 drop 触发，若把提示一起清掉，落点冲突 / 上架失败的原因
-   *  会一闪而过，用户根本看不到。 */
+  /** 拖放结束：清掉拖动态与面板，但保留 moveHint 与 unmountCandidate。
+   *  dragend 紧跟 drop 触发，若把提示 / 下架确认条一起清掉，用户根本看不到。 */
   function endDrag() {
     setDragId(null)
     setUnplacedDragId(null)
     setDropU(null)
+    setUnmountHover(false)
     setPanel({ kind: 'none' })
     setForm({})
     setNewId('')
@@ -275,6 +284,64 @@ export default function RackDetailView({
     clearPanel()
     if (unplacedId) { void placeUnplaced(unplacedId, u); return }
     if (id && isAdmin) void moveTo(id, u)
+  }
+
+  /** 机柜内设备 → 右侧面板：只认 x-ipam-mounted 来源标记，
+   *  未上架条目拖回自身、以及其它来源都不会触发下架。 */
+  function handleUnmountDragOver(e: DragEvent<HTMLDivElement>) {
+    if (!canUnmount) return
+    if (!e.dataTransfer.types.includes('application/x-ipam-mounted')) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    if (!unmountHover) setUnmountHover(true)
+  }
+
+  function handleUnmountDragLeave(e: DragEvent<HTMLDivElement>) {
+    // 子元素之间移动也会冒泡 dragleave；只有真正离开整张卡片才撤掉高亮，避免闪烁
+    const next = e.relatedTarget as Node | null
+    if (next && e.currentTarget.contains(next)) return
+    setUnmountHover(false)
+  }
+
+  function handleUnmountDrop(e: DragEvent<HTMLDivElement>) {
+    const id = e.dataTransfer.getData('application/x-ipam-mounted')
+    setUnmountHover(false)
+    if (!id || !canUnmount) return
+    e.preventDefault()
+    const dev = devices.find(d => d.id === id)
+    if (!dev) return
+    // 先只弹确认条，不写库；确认逻辑见 runUnmount
+    setUnmountCandidate({
+      id: dev.id,
+      name: dev.name,
+      u: Number(dev.rack_u) || 0,
+      height: Math.max(1, Number(dev.u_height) || 1),
+    })
+  }
+
+  /** 确认下架：与设备清单「下架」按钮完全同一写路径，只清 rack_id / rack_u。
+   *  其余字段（u_height / vrf / 名称 / 管理 IP / 角色）由后端 _clean 用 existing 补齐，
+   *  因此多 U 设备的高度不会丢，之后拖回机柜仍按原高度连续占用。 */
+  async function runUnmount() {
+    const cand = unmountCandidate
+    if (!cand || !canUnmount || busy) return
+    setBusy(true)
+    setMoveHint('')
+    try {
+      await api.updateAsset('devices', cand.id, { rack_id: null, rack_u: null })
+      setUnmountCandidate(null)
+      const span = cand.height > 1
+        ? `U${cand.u}–U${cand.u + cand.height - 1}` : `U${cand.u}`
+      notify(`设备 ${cand.name} 已从 ${span} 下架，可在右侧清单拖回左侧重新上架`)
+      reload()
+      onChanged()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '下架失败'
+      setMoveHint(msg)
+      notify(msg, 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   function openRackIdEditor() {
@@ -515,9 +582,11 @@ export default function RackDetailView({
           hint={`${mode === 'full' ? `完整机柜 · 共 ${units} U` : '仅已占用'} · U${units} → U1 · 固定物理比例`}>
           <div className="rack-detail-toolbar">
             <span className="muted">
-              {isAdmin
-                ? '拖动设备调整 U 位（目标占用时自动交换）；双击设备进入编辑，双击空闲 U 位新增设备。单击仅选中查看。'
-                : '只读模式：单击可查看设备详情，不能拖动、编辑或新增。'}
+              {!isAdmin
+                ? '只读模式：单击可查看设备详情，不能拖动、编辑或新增。'
+                : canUnmount
+                  ? '拖动设备调整 U 位（目标占用时自动交换），或拖到右侧「未上架设备」面板下架；双击设备进入编辑，双击空闲 U 位新增设备。单击仅选中查看。'
+                  : '拖动设备调整 U 位（目标占用时自动交换）；双击设备进入编辑，双击空闲 U 位新增设备。单击仅选中查看。当前为汇总视图，不能上架 / 下架。'}
             </span>
             <span className="rack-legend">
               <i className="dot online" />在线
@@ -614,12 +683,18 @@ export default function RackDetailView({
                                 onDragStart={e => {
                                   if (!isAdmin) { e.preventDefault(); return }
                                   setDragId(occ.id)
+                                  setUnmountCandidate(null)
                                   clearPanel()
                                   e.dataTransfer.effectAllowed = 'move'
                                   e.dataTransfer.setData('text/plain', occ.id)
+                                  // 反向拖动下架的来源标记：右侧面板据此判定可否接收。
+                                  // 汇总视图 / 只读账号不设置，拖到右侧也不会触发下架。
+                                  if (canUnmount) {
+                                    e.dataTransfer.setData('application/x-ipam-mounted', occ.id)
+                                  }
                                 }}
                                 onDragEnd={endDrag}
-                                title={`${occ.name} · ${uDisplay(occ)} · ${ASSET_ROLE_LABEL[occ.role || ''] ?? occ.role} · 拖动调整 U 位 / 双击编辑`}>
+                                title={`${occ.name} · ${uDisplay(occ)} · ${ASSET_ROLE_LABEL[occ.role || ''] ?? occ.role} · 拖动调整 U 位 / 拖到右侧面板下架 / 双击编辑`}>
                                 <span className="rack-device-name">{occ.name}</span>
                                 <span className="rack-device-meta mono">{occ.id}</span>
                                 <span className="rack-device-u mono">{uDisplay(occ)}{spanH > 1 ? ` · ${spanH}U` : ''}</span>
@@ -671,59 +746,104 @@ export default function RackDetailView({
         </Card>
 
         <div className="rack-detail-side">
-          {/* 未上架设备清单：拖到左侧机柜 U 位完成上架（落到指定 U 位，占用则拒绝） */}
-          <Card className="rack-unplaced-card" title="未上架设备"
-            hint={`${unplaced.length} 台待上架 · 拖到左侧 U 位`}>
-            {!canPlace && (
-              <div className="rack-unplaced-note" id="rack-unplaced-note">
-                <Icon name="info" size={12} />
-                {!isAdmin
-                  ? '只读账号不能上架设备，清单仅供查看。'
-                  : '当前为「全部 VRF」跨平面对比视图，上架写操作已停用；请从顶栏选定具体地址平面后再拖动。'}
+          {/* 未上架设备清单：既是「拖到左侧 U 位 = 上架」的来源，
+              也是「机柜内设备拖进来 = 下架」的放置区。Card 不透传拖放事件，
+              因此外层包一层 div 承载 dragover / dragleave / drop。 */}
+          <div className="rack-unplaced-drop-wrap"
+            onDragOver={handleUnmountDragOver}
+            onDragLeave={handleUnmountDragLeave}
+            onDrop={handleUnmountDrop}>
+            <Card className={`rack-unplaced-card${unmountHover && canUnmount ? ' unmount-drop-active' : ''}`}
+              title="未上架设备"
+              hint={`${unplaced.length} 台待上架 · 拖到左侧上架 / 左侧拖入下架`}>
+              {!canPlace && (
+                <div className="rack-unplaced-note" id="rack-unplaced-note">
+                  <Icon name="info" size={12} />
+                  {!isAdmin
+                    ? '只读账号不能上架 / 下架设备，清单仅供查看。'
+                    : '当前为「全部 VRF」跨平面对比视图，上架 / 下架写操作已停用；请从顶栏选定具体地址平面后再拖动。'}
+                </div>
+              )}
+              {/* 拖动中：整张卡片变成放置区，松开前不写库 */}
+              {canUnmount && unmountHover && !unmountCandidate && (
+                <div className="rack-unmount-hint" id="rack-unmount-hint">
+                  <div className="rack-unmount-hint-title">↓ 松开即可下架</div>
+                  <div className="rack-unmount-hint-meta">
+                    {devices.find(d => d.id === dragId)?.name ?? dragId ?? '机柜内设备'}
+                    {' · 只清机柜 / U 位，其余字段与高度保留'}
+                  </div>
+                </div>
+              )}
+              {/* 松开后：先弹页面内确认条，确认才执行下架 */}
+              {canUnmount && unmountCandidate && (
+                <div className="rack-unmount-confirm" id="rack-unmount-confirm">
+                  <div className="rack-unmount-confirm-text">
+                    <b>确认下架？</b>
+                    <span>
+                      将 <b>{unmountCandidate.name}</b> 从 {
+                        unmountCandidate.height > 1
+                          ? `U${unmountCandidate.u}–U${unmountCandidate.u + unmountCandidate.height - 1}`
+                          : `U${unmountCandidate.u}`
+                      } 移出机柜，设备会进入右侧「未上架设备」清单。只清机柜 / U 位，
+                      其余字段与 {unmountCandidate.height}U 高度全部保留，之后可拖回左侧重新上架。
+                    </span>
+                  </div>
+                  <div className="rack-unmount-confirm-actions">
+                    <button type="button" className="btn sm primary"
+                      id="rack-unmount-confirm-ok" disabled={busy}
+                      onClick={() => { void runUnmount() }}>
+                      {busy ? '处理中…' : '确认下架'}
+                    </button>
+                    <button type="button" className="btn sm ghost"
+                      id="rack-unmount-confirm-cancel"
+                      onClick={() => setUnmountCandidate(null)}>取消</button>
+                  </div>
+                </div>
+              )}
+              {unplaced.length === 0 ? (
+                <div className="empty" id="rack-unplaced-empty">当前没有待上架设备</div>
+              ) : (
+                <div className="rack-unplaced-list" id="rack-unplaced-list">
+                  {unplaced.map(d => {
+                    const h = Math.max(1, Number(d.u_height) || 1)
+                    return (
+                      <div key={d.id}
+                        className={`rack-unplaced-item${unplacedDragId === d.id ? ' dragging' : ''}`}
+                        id={`rack-unplaced-${d.id}`}
+                        draggable={canPlace}
+                        onDragStart={e => {
+                          if (!canPlace) { e.preventDefault(); return }
+                          setUnplacedDragId(d.id)
+                          setUnmountCandidate(null)
+                          clearPanel()
+                          e.dataTransfer.effectAllowed = 'move'
+                          e.dataTransfer.setData('application/x-ipam-unplaced', d.id)
+                          e.dataTransfer.setData('text/plain', d.id)
+                        }}
+                        onDragEnd={endDrag}
+                        title={canPlace
+                          ? `${d.name} · ${d.id} · ${h}U · 拖到左侧空闲 U 位上架`
+                          : `${d.name} · ${d.id} · ${h}U`}>
+                        <Icon name="cpu" size={13} />
+                        <span className="rack-unplaced-name">{d.name}</span>
+                        <span className="rack-unplaced-id mono">{d.id}</span>
+                        <span className="rack-unplaced-h mono">{h}U</span>
+                        {!writable && <span className="rack-unplaced-vrf mono">{d.vrf}</span>}
+                        <Tag text={ASSET_STATUS_LABEL[d.status || ''] ?? d.status ?? '—'}
+                          tone={toneOf(d.status)} />
+                        {canPlace && <span className="rack-unplaced-grip" aria-hidden="true">⠿</span>}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+              <div className="rack-unplaced-foot" id="rack-unplaced-foot">
+                {canPlace
+                  ? '按住条目拖到左侧机柜的空闲 U 位即可上架；多 U 设备按标注高度连续占用，目标被占用或越界会拒绝并提示。也可把左侧机柜内的设备拖到本面板下架，松开后需再确认一次。'
+                  : '上架 / 下架需要在具体 VRF 地址平面下由管理员操作。'}
               </div>
-            )}
-            {unplaced.length === 0 ? (
-              <div className="empty" id="rack-unplaced-empty">当前没有待上架设备</div>
-            ) : (
-              <div className="rack-unplaced-list" id="rack-unplaced-list">
-                {unplaced.map(d => {
-                  const h = Math.max(1, Number(d.u_height) || 1)
-                  return (
-                    <div key={d.id}
-                      className={`rack-unplaced-item${unplacedDragId === d.id ? ' dragging' : ''}`}
-                      id={`rack-unplaced-${d.id}`}
-                      draggable={canPlace}
-                      onDragStart={e => {
-                        if (!canPlace) { e.preventDefault(); return }
-                        setUnplacedDragId(d.id)
-                        clearPanel()
-                        e.dataTransfer.effectAllowed = 'move'
-                        e.dataTransfer.setData('application/x-ipam-unplaced', d.id)
-                        e.dataTransfer.setData('text/plain', d.id)
-                      }}
-                      onDragEnd={endDrag}
-                      title={canPlace
-                        ? `${d.name} · ${d.id} · ${h}U · 拖到左侧空闲 U 位上架`
-                        : `${d.name} · ${d.id} · ${h}U`}>
-                      <Icon name="cpu" size={13} />
-                      <span className="rack-unplaced-name">{d.name}</span>
-                      <span className="rack-unplaced-id mono">{d.id}</span>
-                      <span className="rack-unplaced-h mono">{h}U</span>
-                      {!writable && <span className="rack-unplaced-vrf mono">{d.vrf}</span>}
-                      <Tag text={ASSET_STATUS_LABEL[d.status || ''] ?? d.status ?? '—'}
-                        tone={toneOf(d.status)} />
-                      {canPlace && <span className="rack-unplaced-grip" aria-hidden="true">⠿</span>}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-            <div className="rack-unplaced-foot" id="rack-unplaced-foot">
-              {canPlace
-                ? '按住条目拖到左侧机柜的空闲 U 位即可上架；多 U 设备按标注高度连续占用，目标被占用或越界会拒绝并提示。'
-                : '上架需要在具体 VRF 地址平面下由管理员操作。'}
-            </div>
-          </Card>
+            </Card>
+          </div>
 
           <Card className="rack-detail-panel"
             title={creating !== null ? `在 U${creating} 新增设备`
@@ -825,9 +945,11 @@ export default function RackDetailView({
                 </div>
                 <div className="rack-readonly-hint">
                   <Icon name="info" size={13} />
-                  {isAdmin
-                    ? '双击左侧该设备可编辑；拖动设备可调整 U 位，松开鼠标后自动取消选中。'
-                    : '只读账号：不能编辑设备或调整 U 位。'}
+                  {!isAdmin
+                    ? '只读账号：不能编辑设备或调整 U 位。'
+                    : canUnmount
+                      ? '双击左侧该设备可编辑；拖动设备可调整 U 位，或拖到右侧「未上架设备」面板下架（松开后需再确认一次），松开鼠标后自动取消选中。'
+                      : '双击左侧该设备可编辑；拖动设备可调整 U 位，松开鼠标后自动取消选中。当前为汇总视图，不能下架。'}
                 </div>
                 <div className="drawer-actions">
                   <button type="button" className="btn ghost" onClick={clearPanel}>取消选中</button>
