@@ -60,7 +60,7 @@ const ASSET_VIEWS: View[] = ['devices', 'racks', 'links', 'locations']
 
 const VIEW_META: Record<View, { title: string; desc: string }> = {
   dashboard: { title: '概览看板', desc: '整体容量、状态分布、高负载网段与 14 天利用率趋势' },
-  spaces: { title: '地址空间树', desc: '当前 VRF 地址平面内的多个顶级根空间 → 汇聚前缀 → 子网三级容量视图；行内可新增 / 编辑 / 删除前缀，点击行联动筛选地址记录，每个 IP 地址后可展开行操作' },
+  spaces: { title: '地址空间树', desc: '当前 VRF 地址平面内的多个顶级根空间 → 汇聚前缀 → 子网三级容量视图；行内可编辑 / 删除前缀，点击行联动筛选地址记录，每个 IP 地址后可展开行操作' },
   allocation: { title: 'IP 分配/回收', desc: '同一页面内切换「IP 分配」与「IP 回收」标签：分配支持自动取号、手动指定 IP 与子网地址可视化；回收按 IP 精确查询并执行状态机流转，两者共用下方地址记录表；所有操作限定在当前地址平面' },
   subnets: { title: '子网划分', desc: 'CIDR 等分计算、与当前地址平面内已有前缀的重叠校验，勾选后批量划入该平面' },
   tickets: { title: '分配申请', desc: '提交分配 / 回收 / 扩容申请，进入审批队列；工单绑定到当前地址平面' },
@@ -752,6 +752,21 @@ function SpacesView({ spaces, dash, thresholds, scope, setScope, plane, refreshK
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [vrfs, setVrfs] = useState<Vrf[]>([])
 
+  // 顶部「新增汇聚前缀」的父前缀跟随当前选中范围：选中容器就直接用它，选中子网则
+  // 沿 parent_cidr 上溯到最近的 root / aggregate；汇总视图按 PrefixEditor 的写法回落到
+  // default 平面，避免写死 roots[0] 或把父前缀串到别的 VRF。平面内没有容器时返回空串，
+  // 由按钮给出「先新增顶级空间」的明确提示，而不是打开一份父前缀错位的抽屉。
+  const addAggregateParent = useMemo(() => {
+    const targetPlane = plane === 'all' ? 'default' : plane
+    const inPlane = prefixes.filter(p => p.vrf === targetPlane)
+    let node: Prefix | undefined = inPlane.find(p => p.cidr === scope)
+    while (node && node.kind === 'subnet') {
+      const parentCidr = node.parent_cidr
+      node = parentCidr ? inPlane.find(p => p.cidr === parentCidr) : undefined
+    }
+    return node?.cidr ?? inPlane.find(p => p.kind !== 'subnet')?.cidr ?? ''
+  }, [prefixes, plane, scope])
+
   useEffect(() => {
     let alive = true
     api.vrfs().then(res => { if (alive) setVrfs(res.items) }).catch(() => {})
@@ -797,11 +812,6 @@ function SpacesView({ spaces, dash, thresholds, scope, setScope, plane, refreshK
           <span className="tree-pct">{p.util}%</span>
           {isAdmin && (
             <div className="tree-actions">
-              {p.kind !== 'subnet' && (
-                <button className="tree-act" title="在此节点下新增前缀" onClick={e => {
-                  e.stopPropagation(); setEditor({ mode: 'create', parent: p.cidr })
-                }}><Icon name="plus" size={13} /></button>
-              )}
               <button className="tree-act" title="编辑此前缀" onClick={e => {
                 e.stopPropagation(); setEditor({ mode: 'edit', cidr: p.cidr })
               }}><Icon name="edit" size={13} /></button>
@@ -858,8 +868,14 @@ function SpacesView({ spaces, dash, thresholds, scope, setScope, plane, refreshK
               <button className="btn sm ghost" onClick={() => setEditor({ mode: 'create', kind: 'root' })}>
                 <Icon name="network" size={12} />新增顶级空间
               </button>
-              <button className="btn sm" onClick={() => setEditor({ mode: 'create', parent: roots[0]?.cidr })}>
-                <Icon name="plus" size={12} />新增前缀
+              <button className="btn sm ghost" onClick={() => {
+                if (!addAggregateParent) {
+                  notify('当前地址平面还没有顶级空间，请先新增顶级空间', 'error')
+                  return
+                }
+                setEditor({ mode: 'create', kind: 'aggregate', parent: addAggregateParent })
+              }}>
+                <Icon name="layers" size={12} />新增汇聚前缀
               </button>
             </AdminOnly>
             <button className="btn sm ghost" onClick={() => setScope('all')}>清除范围</button>
@@ -885,7 +901,7 @@ function SpacesView({ spaces, dash, thresholds, scope, setScope, plane, refreshK
             <span><i style={{ background: 'var(--blue)' }} />正常 &lt;{thresholds.warn}%</span>
             <span><i style={{ background: 'var(--amber)' }} />预警 ≥{thresholds.warn}%</span>
             <span><i style={{ background: 'var(--red)' }} />告警 ≥{thresholds.crit}%</span>
-            <span>点击行联动地址记录 · 双击子网行打开子网工作台 · 行尾按钮可新增 / 编辑 / 删除前缀</span>
+            <span>点击行联动地址记录 · 双击子网行打开子网工作台 · 行尾按钮可编辑 / 删除前缀</span>
           </div>
           <div className="footnote" style={{ margin: '0 18px 14px' }}>
             顶级空间容量按已划入的子网实时汇总；尚未划分子网的根空间显示 0%。

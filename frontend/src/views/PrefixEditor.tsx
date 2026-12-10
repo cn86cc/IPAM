@@ -50,7 +50,9 @@ function initialForm(state: EditorState, target: Prefix | null, parent: Prefix |
       vrf: target.vrf, description: target.description ?? '', cascade: false,
     }
   }
-  const kind = state.kind ?? 'subnet'
+  // 新建入口只有「新增顶级空间」(root) 与「新增汇聚前缀」(aggregate)，两者都显式带 kind；
+  // 兜底保持与层级下拉选项一致，避免受控 select 的 value 落在 options 外。
+  const kind = state.kind ?? 'aggregate'
   // 新建前缀归属顶栏当前地址平面；父前缀只用于继承站点等属性，不继承平面
   const plane = getApiVrf()
   return {
@@ -199,7 +201,8 @@ export default function PrefixEditor({ state, prefixes, vrfs, onClose, onSaved, 
   }
 
   const title = isEdit ? `编辑前缀 · ${target?.cidr ?? state.cidr ?? ''}`
-    : state.kind === 'root' ? '新建顶级根空间' : '新建前缀'
+    : state.kind === 'root' ? '新建顶级根空间'
+    : state.kind === 'aggregate' ? '新建汇聚前缀' : '新建前缀'
   const canSave = !!pf?.can_apply && !!form.name.trim() && !checking && !busy && (isEdit ? !!target : true)
 
   return (
@@ -242,10 +245,12 @@ export default function PrefixEditor({ state, prefixes, vrfs, onClose, onSaved, 
                 const kind = e.target.value as FormState['kind']
                 setForm(f => ({ ...f, kind, parent_cidr: kind === 'root' ? '' : (f.parent_cidr || defaultParent) }))
               }} disabled={busy}>
-                <option value="subnet">可分配子网</option>
                 <option value="aggregate">汇聚前缀（可再下挂子网）</option>
                 <option value="root">根空间（顶级地址空间）</option>
               </select>
+            )}
+            {form.kind === 'aggregate' && (
+              <div className="help">汇聚前缀是不登记 IP 的容器层，容量按其下属子网实时汇总，可再下挂子网或继续分组。</div>
             )}
           </div>
           <div className="field"><label>站点</label>
