@@ -310,7 +310,12 @@ def overview(conn: sqlite3.Connection) -> dict:
 
 
 def list_assets(conn: sqlite3.Connection, kind: str,
-                scopes: list[str] | None = None) -> dict:
+                scopes: list[str] | None = None,
+                limit: int = 0, offset: int = 0) -> dict:
+    """kind 清单；limit=0（默认）返回全量，>0 时按 [offset, offset+limit) 切片 items。
+
+    stats / options 始终基于全量数据：统计卡片与下拉选项不应随分页变化。
+    """
     _check_kind(kind)
     all_devices = _plain(conn, "asset_devices", "id")
     # 设备清单按当前地址平面裁剪；'all' 汇总视图保留全部并用 vrf 列区分。
@@ -378,7 +383,9 @@ def list_assets(conn: sqlite3.Connection, kind: str,
         l["addr"] = (a or {}).get("mgmt_ip") or None
 
     source = {"locations": locations, "racks": racks, "devices": devices, "links": links}[kind]
-    items = source
+    total = len(source)
+    # limit=0（默认）一次返回全量，兼容既有前端；显式传入时按 [offset, offset+limit) 切片。
+    items = source[offset:offset + limit] if limit > 0 else source
 
     if kind == "locations":
         stats = {
@@ -415,6 +422,9 @@ def list_assets(conn: sqlite3.Connection, kind: str,
         "vrf": plane,
         "label": LABELS[kind],
         "items": items,
+        "total": total,
+        "offset": offset if limit > 0 else 0,
+        "page_size": len(items),
         "stats": stats,
         "options": {
             "locations": [{"id": x["id"], "name": x["name"], "path": loc_path[x["id"]],

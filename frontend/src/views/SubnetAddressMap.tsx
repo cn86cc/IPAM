@@ -6,10 +6,16 @@ import type { Notify } from './shared'
 
 interface Props {
   cidr: string
-  currentAddr: string
-  onPick: (addr: string) => void
+  /** 表单模式：与「手动指定 IP」输入框联动；standalone 模式下可省略 */
+  currentAddr?: string
+  onPick?: (addr: string) => void
   refreshKey: number
   notify: Notify
+  /** 独立展示模式：不与分配表单耦合，选中态交给父页面的「选中地址」卡片 */
+  standalone?: boolean
+  onSelect?: (cell: AddressCell) => void
+  selected?: AddressCell | null
+  title?: string
 }
 
 const LEGEND: { state: string; label: string }[] = [
@@ -42,9 +48,14 @@ function detailOf(cell: AddressCell, map: AddressMap): string {
   ].join(' · ')
 }
 
-/** 手动指定 IP 时展示所选子网内全部地址的使用状况（按 256 地址块可视化）。 */
+/**
+ * 展示所选子网内全部地址的使用状况（按 256 地址块可视化）。
+ * 两种模式：默认「表单模式」在分配页与手动输入框联动；standalone 由子网工作台复用，
+ * 点击格子只上报 onSelect，父页面负责展示登记详情与执行分配 / 回收。
+ */
 export default function SubnetAddressMap({
-  cidr, currentAddr, onPick, refreshKey, notify,
+  cidr, currentAddr = '', onPick, refreshKey, notify,
+  standalone = false, onSelect, selected = null, title,
 }: Props) {
   const [data, setData] = useState<AddressMap | null>(null)
   const [loading, setLoading] = useState(false)
@@ -58,8 +69,8 @@ export default function SubnetAddressMap({
     setData(null); setPicked(null); setBlock(0)
   }, [cidr])
 
-  // 表单里手工输入地址时，以输入框为准，取消上一次格子选中
-  useEffect(() => { setPicked(null) }, [currentAddr, cidr])
+  // 表单里手工输入地址时，以输入框为准，取消上一次格子选中（standalone 不受表单影响）
+  useEffect(() => { if (!standalone) setPicked(null) }, [currentAddr, cidr, standalone])
 
   useEffect(() => {
     if (!cidr) return
@@ -79,12 +90,15 @@ export default function SubnetAddressMap({
     return () => { alive = false }
   }, [cidr, block, refreshKey, tick, notify])
 
-  const active = picked ?? data?.cells.find(c => c.addr === currentAddr.trim()) ?? null
+  const active = standalone
+    ? selected
+    : picked ?? data?.cells.find(c => c.addr === currentAddr.trim()) ?? null
   const counts = data?.counts
 
   return (
-    <Card className="ipmap-card" title="可视化子网显示" extra={
+    <Card className="ipmap-card" title={standalone ? (title ?? '地址位图') : '可视化子网显示'} extra={
       <div className="inline" style={{ gap: 8 }}>
+        {standalone && <span className="hint">点击格子查看 / 分配</span>}
         {data && data.block_count > 1 && (
           <>
             <button type="button" className="btn sm" id="ipmap-prev"
@@ -150,8 +164,9 @@ export default function SubnetAddressMap({
                 title={`${cell.addr} · ${cell.label}${cell.hostname ? ' · ' + cell.hostname : ''}`}
                 className={`ipmap-cell ${cell.state}${active?.addr === cell.addr ? ' picked' : ''}`}
                 onClick={() => {
+                  if (standalone) { onSelect?.(cell); return }
                   setPicked(cell)
-                  if (cell.state === 'available') onPick(cell.addr)
+                  if (cell.state === 'available') onPick?.(cell.addr)
                 }}>
                 {cell.host}
               </button>
@@ -160,18 +175,19 @@ export default function SubnetAddressMap({
 
           <div className="ipmap-note">
             格子数字为 IPv4 地址最后一段，覆盖该网段全部地址（含网络号、网关与广播地址）。
-            点击「可用」格子可一键填入上方「指定 IP 地址」；地址分配 / 回收后本图会自动刷新。
-            大网段按每块 256 个地址分页展示。
+            {standalone
+              ? '点击任意格子在右侧查看登记详情；可用格子可直接发起分配，操作后位图自动刷新。大网段沿用组件既有按每块 256 个地址分页。'
+              : '点击「可用」格子可一键填入上方「指定 IP 地址」；地址分配 / 回收后本图会自动刷新。大网段按每块 256 个地址分页展示。'}
           </div>
 
-          {active && (
+          {!standalone && active && (
             <div className={`ipmap-detail ${active.state}`} id="ipmap-detail">
               <div className="ipmap-detail-head">
                 <b className="mono">{active.addr}</b>
                 <span className={`ipmap-badge ${active.state}`}>{active.label}</span>
                 {active.state === 'available' && (
                   <button type="button" className="mini-link" id="ipmap-fill"
-                    onClick={() => onPick(active.addr)}>填入指定 IP</button>
+                    onClick={() => onPick?.(active.addr)}>填入指定 IP</button>
                 )}
               </div>
               <div className="ipmap-detail-body">{detailOf(active, data)}</div>

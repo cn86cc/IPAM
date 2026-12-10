@@ -23,6 +23,7 @@ import LoginView from './views/LoginView'
 import UsersView from './views/UsersView'
 import AssetView from './views/AssetView'
 import DeviceRolesView from './views/DeviceRolesView'
+import PrefixDetailView from './views/PrefixDetailView'
 import RackDetailView from './views/RackDetailView'
 import LocationDetailView from './views/LocationDetailView'
 import TopologyView from './views/TopologyView'
@@ -101,17 +102,23 @@ interface HashState {
   locationId: string | null
   topologyId: string | null
   topologyEdit: boolean
+  prefixCidr: string | null
 }
 
 function viewFromHash(): HashState {
   const raw = window.location.hash.slice(1)
   const base = { tab: 'allocation' as AllocTab, rackId: null, locationId: null,
-    topologyId: null as string | null, topologyEdit: false }
+    topologyId: null as string | null, topologyEdit: false, prefixCidr: null as string | null }
   if (raw === 'reclaim') {
     return { ...base, view: 'allocation', tab: 'reclaim' }
   }
   if (raw === 'allocation') {
     return { ...base, view: 'allocation' }
+  }
+  // 子网工作台是地址空间树的二级页面：#spaces/<CIDR>，CIDR 里的 / 走 encodeURIComponent
+  if (raw.startsWith('spaces/')) {
+    const prefixCidr = decodeURIComponent(raw.slice(7))
+    if (prefixCidr) return { ...base, view: 'spaces', prefixCidr }
   }
   // 机柜正视图是机柜清单的二级页面：#racks/<机柜编号>，可直接分享 / 刷新恢复
   if (raw.startsWith('racks/')) {
@@ -172,6 +179,8 @@ function MainConsole() {
   const [locationDetail, setLocationDetail] = useState<string | null>(() => viewFromHash().locationId)
   const [topologyId, setTopologyId] = useState<string | null>(() => viewFromHash().topologyId)
   const [topologyEdit, setTopologyEdit] = useState<boolean>(() => viewFromHash().topologyEdit)
+  const [prefixCidr, setPrefixCidr] = useState<string | null>(() => viewFromHash().prefixCidr)
+  const [subnetParent, setSubnetParent] = useState<string | null>(null)
   const [scope, setScope] = useState('all')
   const [userMenu, setUserMenu] = useState(false)
   const [pwOpen, setPwOpen] = useState(false)
@@ -198,9 +207,11 @@ function MainConsole() {
     window.setTimeout(() => setToasts(list => list.filter(t => t.id !== id)), 3200)
   }, [])
 
-  // 标签与三类二级页面都写入 hash，刷新 / 分享链接能直接回到对应位置
+  // 标签与四类二级页面都写入 hash，刷新 / 分享链接能直接回到对应位置
   useEffect(() => {
-    const target = view === 'racks' && rackDetail
+    const target = view === 'spaces' && prefixCidr
+      ? '#spaces/' + encodeURIComponent(prefixCidr)
+      : view === 'racks' && rackDetail
       ? '#racks/' + encodeURIComponent(rackDetail)
       : view === 'locations' && locationDetail
         ? '#locations/' + encodeURIComponent(locationDetail)
@@ -212,14 +223,16 @@ function MainConsole() {
     if (window.location.hash !== target) {
       window.history.replaceState(null, '', target)
     }
-  }, [view, allocTab, rackDetail, locationDetail, topologyId, topologyEdit])
+  }, [view, allocTab, rackDetail, locationDetail, topologyId, topologyEdit, prefixCidr])
 
   // 侧栏切到其它一级页面时，退出对应二级页面
   useEffect(() => {
     if (view !== 'racks' && rackDetail) setRackDetail(null)
     if (view !== 'locations' && locationDetail) setLocationDetail(null)
     if (view !== 'topology' && topologyId) { setTopologyId(null); setTopologyEdit(false) }
-  }, [view, rackDetail, locationDetail, topologyId])
+    if (view !== 'spaces' && prefixCidr) setPrefixCidr(null)
+    if (view !== 'subnets') setSubnetParent(null)
+  }, [view, rackDetail, locationDetail, topologyId, prefixCidr])
 
   useEffect(() => {
     const onHash = () => {
@@ -230,6 +243,7 @@ function MainConsole() {
       setLocationDetail(next.locationId)
       setTopologyId(next.topologyId)
       setTopologyEdit(next.topologyEdit)
+      setPrefixCidr(next.prefixCidr)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -264,6 +278,16 @@ function MainConsole() {
     api.vrfs().then(res => { if (alive) setVrfList(res.items) }).catch(() => {})
     return () => { alive = false }
   }, [refreshKey])
+
+  // 持久化的 VRF 可能已被管理员删除 / 改名：后端会拒绝这类请求，前端也要
+  // 主动回落到有效平面并提示，否则全站静默显示 0 数据，容易被误判为数据丢失。
+  useEffect(() => {
+    if (!vrfList.length) return                       // 清单还没到，先不判断
+    if (vrf === 'all' || vrfList.some(v => v.name === vrf)) return
+    const fallback = vrfList.some(v => v.name === 'default') ? 'default' : vrfList[0].name
+    setVrf(fallback)
+    notify(`地址平面「${vrf}」不存在，已自动切回 ${fallback}`, 'error')
+  }, [vrfList, vrf, setVrf, notify])
 
   // 切换地址平面：清空前缀选中态，并让所有子视图按新的 X-IPAM-VRF 重新取数
   const vrfBoot = useRef(vrf)
@@ -388,6 +412,7 @@ function MainConsole() {
                       onClick={() => {
                         if (n.key === 'allocation') setAllocTab('allocation')
                         // 再点「机柜」/「位置」/「拓扑」侧栏时回到各自清单，而不是停留在二级页面
+                        if (n.key === 'spaces') setPrefixCidr(null)
                         if (n.key === 'racks') setRackDetail(null)
                         if (n.key === 'locations') setLocationDetail(null)
                         if (n.key === 'topology') { setTopologyId(null); setTopologyEdit(false) }
@@ -427,6 +452,8 @@ function MainConsole() {
                 }}>
                 <option value="all">全部 VRF · 跨平面对比</option>
                 {vrfList.map(v => <option key={v.name} value={v.name}>{v.name}</option>)}
+                {/* 兜底：清单未加载 / 请求失败时保留当前值，避免受控 select 失配；
+                    正常情况下上面的回落 effect 已把失效平面切走 */}
                 {!vrfList.some(v => v.name === vrf) && vrf !== 'all' && (
                   <option value={vrf}>{vrf}</option>
                 )}
@@ -556,10 +583,23 @@ function MainConsole() {
               )}
 
               {view === 'dashboard' && <DashboardView dash={dash} spaces={spaces} plane={vrf} />}
-              {view === 'spaces' && (
+              {view === 'spaces' && prefixCidr ? (
+                <PrefixDetailView cidr={prefixCidr} refreshKey={refreshKey} notify={notify}
+                  onBack={() => setPrefixCidr(null)} onChanged={refresh}
+                  onContinueSplit={parent => { setSubnetParent(parent); setView('subnets') }}
+                  onRenamed={(previous, next) => {
+                    if (prefixCidr === previous) setPrefixCidr(next)
+                  }}
+                  onOpenIp={openIp} onAllocateIp={openPoolIp} />
+              ) : view === 'spaces' && (
                 <SpacesView spaces={spaces} dash={dash} thresholds={dash.thresholds}
                   scope={scope} setScope={setScope} plane={vrf} refreshKey={refreshKey}
-                  onChanged={refresh} notify={notify} onOpenIp={openIp} />
+                  onChanged={refresh} notify={notify}                   onOpenIp={openIp}
+                  onOpenPrefix={cidr => {
+                    // 入栈而非 replace：浏览器后退可直接回到地址空间树（hashchange 会清掉 prefixCidr）
+                    window.history.pushState(null, '', '#spaces/' + encodeURIComponent(cidr))
+                    setPrefixCidr(cidr)
+                  }} />
               )}
               {view === 'vrf' && (
                 <VrfPageView refreshKey={refreshKey} onChanged={refresh} notify={notify}
@@ -604,7 +644,8 @@ function MainConsole() {
                   onCloseTopology={() => { setTopologyId(null); setTopologyEdit(false) }} />
               )}
               {view === 'subnets' && (
-                <SubnetPlannerView refreshKey={refreshKey} onChanged={refresh} notify={notify} />
+                <SubnetPlannerView refreshKey={refreshKey} onChanged={refresh} notify={notify}
+                  initialParent={subnetParent ?? undefined} />
               )}
               {view === 'tickets' && (
                 <TicketsView focus="create" refreshKey={refreshKey} onChanged={refresh} notify={notify} />
@@ -683,7 +724,7 @@ function MainConsole() {
 /* -------------------------------- 视图一：地址空间树 -------------------------------- */
 
 function SpacesView({ spaces, dash, thresholds, scope, setScope, plane, refreshKey,
-  onChanged, notify, onOpenIp }: {
+  onChanged, notify, onOpenIp, onOpenPrefix }: {
   spaces: Spaces
   dash: Dashboard
   thresholds: Thresholds
@@ -695,6 +736,8 @@ function SpacesView({ spaces, dash, thresholds, scope, setScope, plane, refreshK
   onChanged: () => void
   notify: (msg: string, kind?: 'ok' | 'error') => void
   onOpenIp: (addr: string) => void
+  /** 双击可分配子网行进入 #spaces/<cidr> 子网工作台 */
+  onOpenPrefix: (cidr: string) => void
 }) {
   const { isAdmin } = useAuth()
   const prefixes = useMemo(() => sorted(spaces.prefixes), [spaces.prefixes])
@@ -724,12 +767,22 @@ function SpacesView({ spaces, dash, thresholds, scope, setScope, plane, refreshK
     const kids = childrenOf(p.cidr, p.vrf)
     const open = !collapsed[`${p.vrf}:${p.cidr}`]
     const level = p.util >= thresholds.crit ? ' crit' : p.util >= thresholds.warn ? ' hot' : ''
+    // 单击语义完全不变（联动筛选地址记录）；双击的第二次 click 用 detail===2 屏蔽，
+    // 避免进入工作台前先把范围切成该行。/api/address-map 只支持子网层级，root / 汇聚层双击只给提示。
     return (
       <div key={`${p.vrf}:${p.cidr}`}>
         <div
           className={`tree-row ${p.kind}${kids.length && !open ? ' collapsed' : ''}${scope === p.cidr ? ' selected' : ''}`}
           style={{ paddingLeft: 8 + depth * 20 }}
-          onClick={() => setScope(p.cidr)}
+          onClick={e => { if (e.detail !== 2) setScope(p.cidr) }}
+          onDoubleClick={() => {
+            // /api/address-map 只支持子网层级，root / 汇聚层双击只给提示
+            if (p.kind !== 'subnet') {
+              notify('地址位图仅支持可分配子网，双击只对子网行生效')
+              return
+            }
+            onOpenPrefix(p.cidr)
+          }}
         >
           <span className="tree-caret" onClick={e => {
             if (kids.length) { e.stopPropagation(); toggle(`${p.vrf}:${p.cidr}`) }
@@ -832,7 +885,7 @@ function SpacesView({ spaces, dash, thresholds, scope, setScope, plane, refreshK
             <span><i style={{ background: 'var(--blue)' }} />正常 &lt;{thresholds.warn}%</span>
             <span><i style={{ background: 'var(--amber)' }} />预警 ≥{thresholds.warn}%</span>
             <span><i style={{ background: 'var(--red)' }} />告警 ≥{thresholds.crit}%</span>
-            <span>点击行联动地址记录 · 行尾按钮可新增 / 编辑 / 删除前缀 · IP 后的「操作」可编辑登记信息</span>
+            <span>点击行联动地址记录 · 双击子网行打开子网工作台 · 行尾按钮可新增 / 编辑 / 删除前缀</span>
           </div>
           <div className="footnote" style={{ margin: '0 18px 14px' }}>
             顶级空间容量按已划入的子网实时汇总；尚未划分子网的根空间显示 0%。

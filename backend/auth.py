@@ -659,6 +659,9 @@ def oidc_callback(conn: sqlite3.Connection, code: str, state: str) -> dict:
 
 def create_session(conn: sqlite3.Connection, username: str, source: str,
                    user_agent: str = "") -> str:
+    # 每次登录顺带清理过期会话：resolve_session() 只清理「被再次访问」的 token，
+    # 无人访问的过期记录会无限堆积；这里做一次全表清理，随本次事务一起提交。
+    db.purge_expired_sessions(conn)
     token = secrets.token_urlsafe(32)
     now = db.now()
     conn.execute("INSERT INTO sessions(token,username,source,created_at,expires_at,last_seen,user_agent) "

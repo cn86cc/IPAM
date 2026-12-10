@@ -27,11 +27,16 @@ function pageNumbers(current: number, total: number): (number | '…')[] {
  * 子网划分：选定父前缀 + 目标掩码 → 一次列出全部等分子网。
  * 结果不再截断为 64 个；超过单页上限时按真实序号分页，并可导出全量 CSV。
  */
-export default function SubnetPlannerView({ notify, onChanged, refreshKey }: ViewProps) {
+export default function SubnetPlannerView({ notify, onChanged, refreshKey,
+  initialParent }: ViewProps & { initialParent?: string }) {
   const { isAdmin, vrf: plane } = useAuth()
-  const [parentChoice, setParentChoice] = useState('10.1.0.0/16')
+  // 从子网工作台「继续划分」跳来时，预填该子网为父前缀（与树 → 工作台 → 再划分闭环）
+  const [parentChoice, setParentChoice] = useState(initialParent ?? '10.1.0.0/16')
   const [customParent, setCustomParent] = useState('192.168.10.0/24')
-  const [newPrefix, setNewPrefix] = useState(24)
+  const [newPrefix, setNewPrefix] = useState(() => {
+    const len = Number((initialParent ?? '10.1.0.0/16').split('/')[1] ?? NaN)
+    return Number.isInteger(len) && len >= 0 && len < 32 ? Math.min(32, len + 8) : 24
+  })
   const [name, setName] = useState('')
   const [vlan, setVlan] = useState('')
   // 划分 / 划入 / 导出都绑定顶栏当前地址平面，不允许在表单里单独选另一个平面

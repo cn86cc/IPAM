@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qs, quote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import assets, auth, db, device_roles, domain, extended, ip_admin, prefix_admin, topology
 
@@ -50,6 +50,11 @@ _PLANE_WRITE_PREFIXES = (
     "/api/tickets", "/api/reconciliation/", "/api/integrations/",
     "/api/maintenance/",
 )
+# 读请求的 VRF 存在性校验白名单：这些接口与「当前平面」无关，或正是用来
+# 管理 / 修复平面的，必须始终可访问，否则当前平面被删后连列表页都打不开。
+_VRF_READ_EXEMPT = (
+    "/api/vrfs", "/api/auth/",
+)
 
 
 def _is_plane_write(method: str, path: str) -> bool:
@@ -62,6 +67,22 @@ def _is_plane_write(method: str, path: str) -> bool:
         # 资产里只有设备带地址归属；机柜 / 链路 / 位置是平面无关的物理资源
         return path.split("/")[3:4] == ["devices"]
     return path.startswith(_PLANE_WRITE_PREFIXES)
+
+
+def _plane_readable(vrf: str) -> bool:
+    """读请求的 VRF 必须真实存在；'all' 汇总视图例外。
+
+    历史版本中间件只校验 VRF 的「格式」（正则），存在性校验写在
+    _assert_plane() 里且仅覆盖写操作，于是读请求指向已删除 / 改名的
+    平面时会 200 返回空列表且无任何提示，用户容易误判为「数据被清空」。
+    """
+    if vrf == db.ALL_VRFS:
+        return True
+    conn = db.connect()
+    try:
+        return conn.execute("SELECT 1 FROM vrfs WHERE name=?", (vrf,)).fetchone() is not None
+    finally:
+        conn.close()
 
 
 def _assert_plane(supplied: str | None = None) -> str:
@@ -147,6 +168,14 @@ async def auth_guard(request: Request, call_next):
     if not auth.allowed_module(user, module):
         db.set_current_vrf("default")
         return JSONResponse({"detail": "当前账号无权访问该模块"}, status_code=403)
+    # 读请求同样校验 VRF 存在性（写操作由 _assert_plane() 兜底）。豁免平面管理
+    # 与认证接口，保证当前平面被删 / 改名后用户仍能打开页面并重新选择。
+    if (path.startswith("/api/") and not path.startswith(_VRF_READ_EXEMPT)
+            and not _plane_readable(vrf)):
+        db.set_current_vrf("default")
+        return JSONResponse(
+            {"detail": f"VRF 地址平面「{vrf}」不存在，请先在顶栏切换到有效地址平面"},
+            status_code=400)
 
     scopes = auth.resolve_scopes(user, request.headers.get("x-ipam-scope"))
     if scopes and not auth.request_target_visible(request.query_params, scopes, vrf):
@@ -244,8 +273,10 @@ class TicketDecisionIn(BaseModel):
 class SubnetPlanIn(BaseModel):
     parent: str
     new_prefix: int = 24
-    offset: int = 0
-    limit: int = 0  # 0 = 一次列出可承载的全部子网（服务端上限 2000 行）
+    # 0 = 一次列出可承载的全部子网；服务端上限 MAX_PAGE_SIZE = 2000 行。
+    # 用 Field 约束替代原先在服务层静默 clamp，越界直接 422 并给出明确 detail。
+    offset: int = Field(0, ge=0)
+    limit: int = Field(0, ge=0, le=2000)
     vrf: str | None = None
 
 
@@ -603,12 +634,12 @@ def delete_space(cidr: str):
 
 @app.get("/api/ips")
 def ips(request: Request, prefix: str = "all", status: str = "all", q: str = "",
-        page: int = 1, page_size: int = 10):
+        page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50)):
     scopes = _sql_scopes()
     conn = db.connect()
     try:
         return db.list_ips(conn, prefix=prefix, status=status, q=q,
-                           page=max(1, page), page_size=min(50, max(1, page_size)),
+                           page=page, page_size=page_size,
                            scopes=scopes, vrf=db.current_vrf())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -668,7 +699,7 @@ def dashboard():
 
 
 @app.get("/api/audit")
-def audit(action: str = "all", q: str = "", limit: int = 100):
+def audit(action: str = "all", q: str = "", limit: int = Query(100, ge=1, le=500)):
     return _run(extended.audit_list, action=action, q=q, limit=limit)
 
 
@@ -749,7 +780,7 @@ def sync_source(source_id: str):
 
 
 @app.get("/api/discovery")
-def discovery(limit: int = 50):
+def discovery(limit: int = Query(50, ge=1, le=500)):
     return {"items": _run(extended.list_discovery, limit)}
 
 
@@ -893,8 +924,13 @@ def asset_location_reorder(location_id: str, body: dict, request: Request):
 
 
 @app.get("/api/assets/{kind}")
-def asset_list(kind: str):
-    return _run(assets.list_assets, kind, _sql_scopes())
+def asset_list(kind: str, limit: int = Query(0, ge=0, le=500),
+               offset: int = Query(0, ge=0)):
+    """limit=0（默认）一次返回全量；>0 时按 [offset, offset+limit) 切片 items。
+
+    stats / options 始终基于全量数据：统计卡片与下拉选项不随分页变化。
+    """
+    return _run(assets.list_assets, kind, _sql_scopes(), limit, offset)
 
 
 @app.post("/api/assets/{kind}")

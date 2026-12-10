@@ -230,6 +230,9 @@ CREATE TABLE IF NOT EXISTS sso_states (
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );
+-- 过期会话清理按 expires_at 全表扫描，补索引避免 sessions 变大后拖慢登录
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_sso_states_expires ON sso_states(expires_at);
 -- 第五版：设备管理（位置 → 机柜 → 设备 → 链路）
 CREATE TABLE IF NOT EXISTS asset_locations (
   id TEXT PRIMARY KEY,
@@ -679,8 +682,24 @@ def init_db() -> None:
         extended.normalize_vrf_refs(conn)
         conn.commit()
         auth.init_auth(conn)
+        # 服务启动即清理一次存量过期会话；运行时由 auth.create_session() 持续清理。
+        purge_expired_sessions(conn)
+        conn.commit()
     finally:
         conn.close()
+
+
+def purge_expired_sessions(conn: sqlite3.Connection) -> int:
+    """清理过期会话与 SSO state，返回删除的会话行数。
+
+    历史版本只在 resolve_session() 恰好读到某个 token 时逐条删除，
+    「再也没人访问」的过期记录会永久堆积在 sessions 表里。这里在
+    服务启动与每次登录时做一次全表清理（expires_at 有索引，开销极小）。
+    """
+    stamp = now()
+    cur = conn.execute("DELETE FROM sessions WHERE expires_at < ?", (stamp,))
+    conn.execute("DELETE FROM sso_states WHERE expires_at < ?", (stamp,))
+    return cur.rowcount or 0
 
 
 def thresholds(conn) -> dict:
