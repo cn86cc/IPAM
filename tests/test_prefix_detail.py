@@ -86,7 +86,9 @@ class HashRouteContractTest(unittest.TestCase):
     def test_planner_accepts_initial_parent(self) -> None:
         src = text(PLANNER)
         self.assertIn("initialParent?: string", src)
-        self.assertIn("useState(initialParent ?? '10.1.0.0/16')", src)
+        # 不再写死历史演示 CIDR；默认父前缀改为等 /api/spaces 真实清单就绪后推导
+        self.assertIn("useState(initialParent ?? '')", src)
+        self.assertNotIn("10.1.0.0/16", src)
 
     def test_no_extra_hash_branch_conflicts(self) -> None:
         # spaces/ 分支必须排在 VIEWS 兜底之前，否则会被当成无效 hash 落到 dashboard

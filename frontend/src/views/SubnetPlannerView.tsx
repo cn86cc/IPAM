@@ -30,11 +30,13 @@ function pageNumbers(current: number, total: number): (number | '…')[] {
 export default function SubnetPlannerView({ notify, onChanged, refreshKey,
   initialParent }: ViewProps & { initialParent?: string }) {
   const { isAdmin, vrf: plane } = useAuth()
-  // 从子网工作台「继续划分」跳来时，预填该子网为父前缀（与树 → 工作台 → 再划分闭环）
-  const [parentChoice, setParentChoice] = useState(initialParent ?? '10.1.0.0/16')
+  // 从子网工作台「继续划分」跳来时，预填该子网为父前缀（与树 → 工作台 → 再划分闭环）。
+  // 不能写死某个 CIDR 当默认值：库里前缀变了以后，受控 select 会视觉回落首项而 state 仍旧，
+  // 目标掩码选项就会按旧前缀长度计算（例如界面 /8、状态 /16，掩码只剩 /17 起、选不到 /16）。
+  const [parentChoice, setParentChoice] = useState(initialParent ?? '')
   const [customParent, setCustomParent] = useState('192.168.10.0/24')
   const [newPrefix, setNewPrefix] = useState(() => {
-    const len = Number((initialParent ?? '10.1.0.0/16').split('/')[1] ?? NaN)
+    const len = Number((initialParent ?? '').split('/')[1] ?? NaN)
     return Number.isInteger(len) && len >= 0 && len < 32 ? Math.min(32, len + 8) : 24
   })
   const [name, setName] = useState('')
@@ -76,6 +78,33 @@ export default function SubnetPlannerView({ notify, onChanged, refreshKey,
   const paramsDirty = !!plan && (plan.parent.cidr !== parent || plan.new_prefix !== newPrefix)
   const canCommit = isAdmin && parentInTree && !paramsDirty && selected.size > 0 && !busy
   const pageCount = plan ? Math.max(1, Math.ceil(plan.total_in_parent / effectiveSize)) : 1
+  const parentReady = validParentLen && !!parent
+
+  // 默认父前缀取自当前地址平面的真实清单（优先根 / 最大网段）；「继续划分」带来的
+  // initialParent 若不在本平面，落到自定义输入，避免显示值与 state 再次脱节。
+  useEffect(() => {
+    if (!prefixes.length || parentChoice === CUSTOM) return
+    if (parentChoice && prefixes.some(p => p.cidr === parentChoice)) return
+    const fallback = (prefixes.find(p => !p.parent_cidr) ?? prefixes[0])?.cidr ?? ''
+    if (!fallback) return
+    const inTree = prefixes.some(p => p.cidr === initialParent)
+    if (initialParent && !inTree) {
+      setParentChoice(CUSTOM)
+      setCustomParent(initialParent)
+      const len = Number(initialParent.split('/')[1] ?? NaN)
+      if (Number.isInteger(len) && len >= 0 && len < 32) setNewPrefix(Math.min(32, len + 8))
+      return
+    }
+    setParentChoice(fallback)
+    const len = Number(fallback.split('/')[1] ?? NaN)
+    if (Number.isInteger(len) && len >= 0 && len < 32) setNewPrefix(Math.min(32, len + 8))
+  }, [prefixes, initialParent, parentChoice])
+
+  // 兜底钳制：目标掩码必须严格大于父前缀且不超过 /32，保证 select 的 value 一定在 options 里
+  useEffect(() => {
+    if (!validParentLen) return
+    if (newPrefix <= parentLen || newPrefix > 32) setNewPrefix(Math.min(32, parentLen + 8))
+  }, [parent, parentLen, validParentLen, newPrefix])
 
   async function runPlan(opts: {
     p?: string; np?: number; page?: number; size?: number; keepSelection?: boolean
@@ -106,8 +135,8 @@ export default function SubnetPlannerView({ notify, onChanged, refreshKey,
     }
   }
 
-  // 首次进入给出默认规划；切换地址平面后重叠状态要按新平面重新试算
-  useEffect(() => { void runPlan() }, [vrf])
+  // 首次进入（等真实父前缀就绪后）给出默认规划；切换地址平面后按新平面重新试算
+  useEffect(() => { if (parentReady) void runPlan() }, [vrf, parentReady])
 
   // 主动计算 / 翻页后定位到结果区，避免用户还要手动滚过参数区
   useEffect(() => {
