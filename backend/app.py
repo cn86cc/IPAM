@@ -289,7 +289,11 @@ class SubnetCommitIn(BaseModel):
 
 
 class PrefixUpdateIn(BaseModel):
-    """只提交显式改动的字段；未提交的字段沿用现值（model_dump(exclude_unset=True)）。"""
+    """只提交显式改动的字段；未提交的字段沿用现值（model_dump(exclude_unset=True)）。
+
+    kind 仅用于「可分配子网 ↔ 汇聚前缀」层级转换，转换规则由 prefix_admin 统一校验；
+    create 模式仍走 PrefixCreateIn，不经过这里。
+    """
     cidr: str | None = None
     parent_cidr: str | None = None
     name: str | None = None
@@ -297,6 +301,7 @@ class PrefixUpdateIn(BaseModel):
     vlan: int | str | None = None
     vrf: str | None = None
     description: str | None = None
+    kind: Literal["root", "aggregate", "subnet"] | None = None
     cascade_children: bool = False
 
 

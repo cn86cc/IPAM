@@ -17,8 +17,11 @@ from . import db, domain, extended
 
 FIELD_LABELS = {
     "cidr": "CIDR", "parent_cidr": "父前缀", "name": "名称", "site": "站点",
-    "vlan": "VLAN", "vrf": "VRF", "description": "备注",
+    "vlan": "VLAN", "vrf": "VRF", "description": "备注", "kind": "层级",
 }
+
+# 层级展示名，用于变更记录与审计日志（写入库中的仍是 root / aggregate / subnet）
+KIND_LABELS = {"root": "根空间", "aggregate": "汇聚前缀", "subnet": "可分配子网"}
 
 # 引用了前缀 CIDR 的表。CIDR 变更时逐表同步，顺序在主键更新之前完成。
 REFERENCE_TABLES = ("ip_addresses", "discovery_records", "reconciliation_diffs", "tickets")
@@ -196,6 +199,45 @@ def _descendants(conn, cidr: str, vrf=None) -> list[str]:
     return found
 
 
+def _kind_guard(conn, cidr: str, old: str, new: str, plane=None) -> list[str]:
+    """层级转换护栏：只允许「可分配子网 ↔ 汇聚前缀」互转，且不留孤儿数据。
+
+    - root 是顶级地址空间入口，不参与转换（新建与改 CIDR 仍由 _validate 按原规则约束）。
+    - subnet → aggregate：容量改按下属子网汇总后，挂在该前缀自身的 IP / 待办差异 /
+      待审批工单会脱离统计，且 db 层的分配 / 位图 / 工单入口只接受 subnet。
+    - aggregate → subnet：若已有子前缀，会形成「自身容量 + 子网容量」重复计数，
+      dashboard、范围筛选与报表口径全部失真。
+    计数口径与 impact() 保持一致，全部限定在同一地址平面内。
+    """
+    if old == new:
+        return []
+    if "root" in (old, new) or {old, new} != {"subnet", "aggregate"}:
+        return ["层级只支持「可分配子网」与「汇聚前缀」互转，根空间层级不可转换"]
+    src = _plane(plane)
+    cond, args = db.vrf_sql(src, joiner="AND")
+    issues: list[str] = []
+    ips = conn.execute(
+        "SELECT COUNT(*) FROM ip_addresses WHERE prefix_cidr=?" + cond,
+        [cidr] + args).fetchone()[0]
+    if ips:
+        issues.append(f"还有 {ips} 条已登记地址挂在该前缀下，需先全部回收")
+    open_diffs = conn.execute(
+        "SELECT COUNT(*) FROM reconciliation_diffs WHERE prefix_cidr=?" + cond +
+        " AND status='open'", [cidr] + args).fetchone()[0]
+    if open_diffs:
+        issues.append(f"还有 {open_diffs} 条待处理对账差异引用该网段")
+    pending = conn.execute(
+        "SELECT COUNT(*) FROM tickets WHERE prefix_cidr=?" + cond +
+        " AND status='pending'", [cidr] + args).fetchone()[0]
+    if pending:
+        issues.append(f"还有 {pending} 条待审批工单引用该网段")
+    if old == "aggregate" and new == "subnet":
+        kids = _descendants(conn, cidr, src)
+        if kids:
+            issues.append(f"还有 {len(kids)} 个子前缀，转为可分配子网会造成容量重复计数，需先删除或迁移")
+    return issues
+
+
 def preflight(conn, cidr: str, current: str | None = None,
               parent: str | None = None, kind: str = "subnet", vrf=None) -> dict:
     """前端表单实时预检，与写操作共用同一套校验规则（按目标 VRF 平面判冲突）。"""
@@ -253,7 +295,7 @@ def impact(conn, cidr: str, vrf=None) -> dict:
 
 
 def update_prefix(conn, cidr: str, payload: dict, vrf=None) -> dict:
-    """编辑前缀：属性 / CIDR / 父前缀 / 所属 VRF 平面可改，级联同步可选。"""
+    """编辑前缀：属性 / CIDR / 父前缀 / 层级 / 所属 VRF 平面可改，级联同步可选。"""
     src = _plane(vrf)
     cond, args = db.vrf_sql(src, joiner="AND")
     conn.execute("BEGIN IMMEDIATE")
@@ -267,19 +309,27 @@ def update_prefix(conn, cidr: str, payload: dict, vrf=None) -> dict:
         parent = str(parent_raw).strip() if parent_raw else None
         fields = _fields(conn, payload, dict(row))
         dst = fields["vrf"]
+        # 层级只由显式提交的 kind 驱动；未提交时沿用现值，不影响既有编辑路径
+        new_kind = str(payload.get("kind") or row["kind"])
+        if new_kind not in KIND_LABELS:
+            raise ValueError(f"未知前缀层级：{new_kind}")
         if dst != src and row["parent_cidr"]:
             raise ValueError("只有顶级根空间可以切换 VRF 地址平面（会连同整棵子树一起迁移）；"
                              "子节点请切换到目标平面后重新创建")
-        check = _validate(conn, new_cidr, cidr, parent, row["kind"], src, dst)
+        guard = _kind_guard(conn, cidr, row["kind"], new_kind, src)
+        if guard:
+            raise ValueError("；".join(guard))
+        check = _validate(conn, new_cidr, cidr, parent, new_kind, src, dst)
         if check["issues"]:
             raise ValueError("；".join(check["issues"]))
 
         before = {
             "cidr": cidr, "parent_cidr": row["parent_cidr"], "name": row["name"],
             "site": row["site"], "vlan": row["vlan"], "vrf": row["vrf"],
-            "description": row["description"],
+            "description": row["description"], "kind": KIND_LABELS[row["kind"]],
         }
-        after = {"cidr": new_cidr, "parent_cidr": parent, **fields}
+        after = {"cidr": new_cidr, "parent_cidr": parent, **fields,
+                 "kind": KIND_LABELS[new_kind]}
         changes = [
             f"{FIELD_LABELS[k]}：{before[k] or '—'} → {after[k] or '—'}"
             for k in FIELD_LABELS if before[k] != after[k]
@@ -317,10 +367,10 @@ def update_prefix(conn, cidr: str, payload: dict, vrf=None) -> dict:
             cond, args = db.vrf_sql(src, joiner="AND")
 
         conn.execute(
-            "UPDATE prefixes SET cidr=?,parent_cidr=?,name=?,site=?,vlan=?,description=?,updated_at=? "
+            "UPDATE prefixes SET cidr=?,parent_cidr=?,name=?,site=?,vlan=?,kind=?,description=?,updated_at=? "
             "WHERE cidr=?" + cond,
             [new_cidr, parent, fields["name"], fields["site"], fields["vlan"],
-             fields["description"], db.now(), cidr] + args,
+             new_kind, fields["description"], db.now(), cidr] + args,
         )
 
         cascaded = 0

@@ -114,7 +114,8 @@ export default function PrefixEditor({ state, prefixes, vrfs, onClose, onSaved, 
         cidr: form.cidr.trim(),
         current: isEdit ? target?.cidr : undefined,
         parent: form.parent_cidr || undefined,
-        kind: isEdit ? target?.kind : form.kind,
+        // 编辑态层级可转换，预检必须跟随表单当前值，不能写死 target.kind
+        kind: form.kind,
         vrf: form.vrf,
       })
         .then(res => { if (alive) setPf(res) })
@@ -162,7 +163,8 @@ export default function PrefixEditor({ state, prefixes, vrfs, onClose, onSaved, 
       parent_cidr: form.kind === 'root' ? null : (form.parent_cidr || null),
     }
     if (isEdit) payload.cascade_children = form.cascade
-    else payload.kind = form.kind
+    // 层级转换由后端 _kind_guard 统一校验；未改动时提交同值，不产生额外变更记录
+    payload.kind = form.kind
     return payload
   }
 
@@ -238,8 +240,20 @@ export default function PrefixEditor({ state, prefixes, vrfs, onClose, onSaved, 
           <div className="field">
             <label>层级</label>
             {isEdit ? (
-              <><input value={target ? PREFIX_KIND_LABEL[target.kind] : '—'} disabled />
-                <div className="help">层级由地址空间树结构决定，不可直接修改。</div></>
+              // 根空间是顶级入口，不参与层级转换；其余节点只开放 subnet ↔ aggregate 互转，
+              // 与后端 _kind_guard 的规则一致。编辑态选项集与新建态不同，避免误开 root / subnet 新建入口。
+              target?.kind === 'root' ? (
+                <><input value={target ? PREFIX_KIND_LABEL[target.kind] : '—'} disabled />
+                  <div className="help">根空间是顶级地址空间入口，层级不可转换。</div></>
+              ) : (
+                <select value={form.kind} onChange={e => {
+                  const kind = e.target.value as FormState['kind']
+                  setForm(f => ({ ...f, kind }))
+                }} disabled={busy}>
+                  <option value="subnet">可分配子网（登记 IP 的叶子层）</option>
+                  <option value="aggregate">汇聚前缀（可再下挂子网）</option>
+                </select>
+              )
             ) : (
               <select value={form.kind} onChange={e => {
                 const kind = e.target.value as FormState['kind']
@@ -251,6 +265,13 @@ export default function PrefixEditor({ state, prefixes, vrfs, onClose, onSaved, 
             )}
             {form.kind === 'aggregate' && (
               <div className="help">汇聚前缀是不登记 IP 的容器层，容量按其下属子网实时汇总，可再下挂子网或继续分组。</div>
+            )}
+            {isEdit && target && target.kind !== 'root' && form.kind !== target.kind && (
+              <div className="help">
+                {form.kind === 'aggregate'
+                  ? '转为汇聚前缀后本段不再登记 IP，容量与子网数改按下属子网实时汇总；存在已登记地址或待办工单时后端会拒绝。'
+                  : '转为可分配子网后本段重新按自身网段计算容量；存在子前缀时后端会拒绝，避免容量重复计数。'}
+              </div>
             )}
           </div>
           <div className="field"><label>站点</label>

@@ -175,14 +175,27 @@ class EditorStateCompatTest(unittest.TestCase):
         self.assertIn("汇聚前缀是不登记 IP 的容器层，容量按其下属子网实时汇总", self.src)
 
     def test_kind_options_only_containers(self) -> None:
-        # 新建抽屉不再提供「可分配子网」：单条 subnet 登记统一交给「子网划分」
+        # 新建抽屉不再提供「可分配子网」：单条 subnet 登记统一交给「子网划分」。
+        # 编辑态另有一份 subnet/aggregate 下拉且位置在前，因此取最后一个 select
+        # （新建分支）来数选项，避免把编辑态选项算进新建契约里。
         self.assertNotIn('<option value="subnet">可分配子网</option>', self.src)
         self.assertIn('<option value="aggregate">汇聚前缀（可再下挂子网）</option>', self.src)
         self.assertIn('<option value="root">根空间（顶级地址空间）</option>', self.src)
-        start = self.src.index('<select value={form.kind}')
+        start = self.src.rindex('<select value={form.kind}')
         block = self.src[start:start + 700]
         self.assertEqual(block.count('<option value='), 2)
+        self.assertIn('<option value="aggregate">', block)
+        self.assertIn('<option value="root">', block)
+        self.assertNotIn('<option value="subnet">', block)
 
-    def test_edit_mode_still_displays_readonly_kind(self) -> None:
+    def test_edit_mode_kind_conversion_guarded(self) -> None:
+        # 编辑态只允许 subnet ↔ aggregate 互转，root 仍是只读展示
         self.assertIn("PREFIX_KIND_LABEL[target.kind]", self.src)
-        self.assertIn("层级由地址空间树结构决定，不可直接修改。", self.src)
+        self.assertIn("根空间是顶级地址空间入口，层级不可转换。", self.src)
+        self.assertIn("target?.kind === 'root' ? (", self.src)
+        self.assertIn('<option value="subnet">可分配子网（登记 IP 的叶子层）</option>', self.src)
+        self.assertIn("kind: form.kind", self.src)
+        self.assertNotIn("isEdit ? target?.kind : form.kind", self.src)
+        self.assertIn("payload.kind = form.kind", self.src)
+        self.assertIn("转为汇聚前缀后本段不再登记 IP", self.src)
+        self.assertIn("转为可分配子网后本段重新按自身网段计算容量", self.src)
