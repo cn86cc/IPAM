@@ -94,6 +94,20 @@ def _existing_parent_cidr(conn, cidr: str | None, vrf: str) -> str | None:
     return (row["parent_cidr"] or None) if row else None
 
 
+def _nearest_container(conn, cidr: str, dst: str, excluded: set[str]) -> str | None:
+    """目标平面内最具体的、严格包含 cidr 的上层容器（root / aggregate）。
+
+    排除 current 及其 parent_cidr 子树，避免把节点自己的后代当成上层容器；
+    与重叠检查共用同一套目标平面与豁免集合。返回 None 表示该网段上方没有容器，
+    此时挂到根空间或与之平级都是正常结构。
+    """
+    cond, args = db.vrf_sql(dst)
+    candidates = [r[0] for r in conn.execute("SELECT cidr, kind FROM prefixes" + cond, args)
+                  if r[1] in ("root", "aggregate") and r[0] not in excluded
+                  and domain.contains(r[0], cidr)]
+    return max(candidates, key=lambda c: domain.net(c).prefixlen) if candidates else None
+
+
 def _validate(conn, cidr: str, current: str | None, parent: str | None, kind: str,
               vrf=None, target_vrf: str | None = None) -> dict:
     """编辑 / 新建 / 预检共用的规则引擎。
@@ -146,6 +160,15 @@ def _validate(conn, cidr: str, current: str | None, parent: str | None, kind: st
             elif (prow["kind"] == "subnet"
                   and parent != _existing_parent_cidr(conn, current, src)):
                 issues.append("父前缀不能是可分配子网")
+            # 父前缀必须挂到最近的上层容器。地址上被某个容器包含、却挂到更外层
+            # （典型是「新增汇聚前缀」时选中范围落在根空间，于是新网段与 /16 平级），
+            # 会让树结构与 db 层按 CIDR 包含计算的容量 / 子网数口径分家。原先只能等有人
+            # 编辑那个上层容器时才以含糊的「重叠」报错，这里在新建与编辑时直接点名应挂的
+            # 父前缀并阻断保存。父前缀是 subnet 时属于「子网划分」的合法嵌套，不参与判定。
+            if prow["kind"] != "subnet" and kind != "root":
+                nearest = _nearest_container(conn, cidr, dst, excluded)
+                if nearest and nearest != parent:
+                    issues.append(f"父前缀应挂到最近的上层容器 {nearest}（当前为 {parent}），请改挂后再保存")
         if current and domain.contains(current, parent):
             issues.append("不能把节点迁移到自己的子前缀下")
     elif kind != "root":
