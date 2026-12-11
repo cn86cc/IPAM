@@ -1,6 +1,6 @@
 export type Status = 'assigned' | 'reserved' | 'deprecated' | 'conflict' | 'available'
 export type View =
-  | 'dashboard' | 'spaces' | 'allocation' | 'subnets' | 'tickets' | 'vrf'
+  | 'dashboard' | 'spaces' | 'allocation' | 'subnets' | 'vrf' | 'calculator' | 'tickets'
   | 'devices' | 'device_roles' | 'racks' | 'links' | 'locations' | 'topology'
   | 'reconciliation' | 'approvals' | 'audit' | 'users'
   | 'reports' | 'integrations' | 'settings'

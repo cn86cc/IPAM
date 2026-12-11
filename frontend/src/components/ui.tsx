@@ -39,6 +39,7 @@ const ICONS: Record<string, ReactNode> = {
   database: <><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></>,
   cpu: <><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></>,
   tag: <><path d="M20 13 13 20 3 10V4h6z"/><circle cx="7.5" cy="7.5" r="1.1"/></>,
+  calculator: <><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h2M14 10h2M8 14h2M14 14h2M8 18h2M14 18h2"/></>,
 }
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
