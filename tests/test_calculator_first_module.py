@@ -147,7 +147,7 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
         self.assertEqual(pos, sorted(pos))
         self.assertEqual(self.src.count("{ key: 'usable', label: '可用IP', count: 1 }"), 1)
         self.assertEqual(self.src.count("count: 4 }"), 5)
-        self.assertIn('<button className="calc2-btn" onClick={calculate}>计算</button>', self.src)
+        self.assertIn('<button className="calc2-btn primary" onClick={calculate}>计算</button>', self.src)
         self.assertIn('<button className="calc2-btn" onClick={clearAll}>清空</button>', self.src)
         self.assertIn("显示网络，广播，第一次和最后一个给定的网络地址", self.src)
         self.assertIn("CIDR格式（CIDR=无类别域间路由选择）", self.src)
@@ -195,10 +195,12 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
         self.assertIn("setIp(['', '', '', ''])", self.src)
 
     def test_styles_present(self) -> None:
-        for cls in (".calc2-card{", ".calc2-title{", ".calc2-inputs{", ".calc2-results{",
-                    ".calc2-line{", ".calc2-label{", ".calc2-box,.calcm-box{", ".calc2-btn,.calcm-btn{",
-                    ".calc2-notes{", ".calc2-modules{", ".calc2-col{", ".calcm-card{",
-                    ".calcm-title{", ".calcm-line{", ".calcm-label{", ".calcm-note{", ".calcm-wide{"):
+        for cls in (".calc2-card,.calcm-card{", ".calc2-title,.calcm-title{", ".calc2-title{",
+                    ".calc2-inputs,.calcm-inputs{", ".calc2-results,.calcm-results{",
+                    ".calc2-line,.calcm-line{", ".calc2-label,.calcm-label{",
+                    ".calc2-box,.calcm-box{", ".calc2-btn,.calcm-btn{", ".calc2-btn.primary,.calcm-btn.primary{",
+                    ".calc2-notes{", ".calc2-modules{", ".calc2-col{",
+                    ".calcm-note{", ".calcm-wide{"):
             self.assertIn(cls, self.css)
 
     def test_class_option_buttons(self) -> None:
@@ -222,25 +224,24 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
         self.assertEqual(self.src.count("setSelected('')"), 3)  # 输入 IP / 掩码位手改 + 清空
         for cls in (".calc2-opts{", ".calc2-opt{", ".calc2-opt.active{"):
             self.assertIn(cls, self.css)
-        self.assertIn("gap:56px;margin-left:100px", self.css)
+        self.assertIn("gap:8px;margin-left:12px", self.css)
 
-    def test_half_scale_zoom(self) -> None:
-        """用户要求「等比例缩小为二分之一」：整卡 zoom:.5，宽高各半、内部声明不改。"""
-        card = self.css[self.css.index(".calc2-card{"):]
+    def test_project_style_sizing(self) -> None:
+        """用户要求按本项目风格调整方框格式、字体格式与大小：弃用参考页大字号与 zoom。"""
+        card = self.css[self.css.index(".calc2-card,.calcm-card{"):]
         card = card[:card.index("}") + 1]
-        for decl in ("width:100%", "align-self:flex-start", "zoom:.5"):
+        for decl in ("border:1px solid var(--border)", "border-radius:var(--r)", "width:100%"):
             self.assertIn(decl, card)
+        self.assertNotIn("zoom:.5", self.css)  # 不再用整卡缩放
         modules = self.css[self.css.index(".calc2-modules{"):]
         modules = modules[:modules.index("}") + 1]
         self.assertIn("grid-template-columns:repeat(2,minmax(0,1fr))", modules)
-        ext = self.css[self.css.index(".calcm-card{"):]
-        ext = ext[:ext.index("}") + 1]
-        for decl in ("width:100%", "align-self:flex-start", "zoom:.5"):
-            self.assertIn(decl, ext)
-        # 缩放靠 zoom 统一完成，方框 / 字号 / 间距等原始声明保持参考页口径
-        for decl in ("width:88px;height:46px", "font-size:19px", "font-size:20px",
-                     "font-size:16px", "font-size:17px", "gap:20px",
-                     ".calc2-line+.calc2-line{margin-top:20px}"):
+        # 与 .field input / .btn 同规格：12px 字号、8px 圆角、--border-2 边框、蓝色 focus
+        for decl in ("width:56px;height:36px", "border:1px solid var(--border-2);border-radius:8px",
+                     "font-size:12px", "box-shadow:0 0 0 3px rgba(24,95,165,.09)",
+                     "font-size:14px;font-weight:600;color:var(--blue)",
+                     ".calc2-btn.primary,.calcm-btn.primary{", "height:34px;min-width:50px",
+                     ".calcm-wide{width:140px}"):
             self.assertIn(decl, self.css)
         self.assertIn("@media(max-width:1100px){", self.css)
 
@@ -300,12 +301,14 @@ class FunctionModulesTest(unittest.TestCase):
         self.assertIn("不请求后端、不读写地址库", self.src)
 
     def test_module_styles(self) -> None:
-        for decl in (".calcm-title{", ".calcm-inputs{", ".calcm-results{", ".calcm-line{",
-                     ".calcm-label{", ".calcm-label-spaced{", ".calcm-note{",
-                     ".calcm-wide{", ".calcm-err{"):
+        for decl in (".calc2-title,.calcm-title{", ".calc2-inputs,.calcm-inputs{",
+                     ".calc2-results,.calcm-results{", ".calc2-line,.calcm-line{",
+                     ".calc2-label,.calcm-label{", ".calcm-label-spaced{", ".calcm-note{",
+                     ".calcm-wide{", ".calc2-err,.calcm-err{"):
             self.assertIn(decl, self.css)
-        self.assertIn("width:180px", self.css)
-        self.assertIn("margin-left:40px", self.css)
+        self.assertIn("width:140px", self.css)
+        self.assertIn("margin-left:16px", self.css)
+        self.assertIn('className="calcm-btn primary"', self.src)
 
 
 if __name__ == "__main__":

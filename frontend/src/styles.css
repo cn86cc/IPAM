@@ -1225,59 +1225,45 @@ tbody tr:last-child td{border-bottom:none}
 .calc2-modules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
 .calc2-col{display:flex;flex-direction:column;gap:14px;min-width:0}
 
-/* 网络计算器：离线子网计算器（参考页复刻）。所有方框均为可自由输入的 input。
-   2026-12-14 用户要求「等比例缩小为二分之一」：整卡用 zoom:.5 等比缩放（边框、字号、
-   方框、间距、底部说明全部同步减半），width:100% 在缩放坐标系里正好占满所在列
-   （列宽约为内容区一半），align-self:flex-start 避免被列拉伸回满宽。 */
-.calc2-card{border:1px solid #C9D6E8;border-radius:4px;background:var(--surface);
-  width:100%;align-self:flex-start;zoom:.5}
-.calc2-title{padding:14px 22px;font-size:20px;font-weight:600;color:#1B6FD0;border-bottom:1px solid #C9D6E8;
-  display:flex;align-items:center}
+/* 计算器模块：方框、按钮、标题与字号统一沿用项目表单规范（.field input / .btn / .card），
+   2026-12-14 用户要求按本项目风格调整，不再使用参考页的大字号与整卡 zoom 缩放。 */
+.calc2-card,.calcm-card{background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--r);box-shadow:0 1px 2px rgba(16,24,40,.03);width:100%}
+.calc2-title,.calcm-title{padding:12px 16px;font-size:14px;font-weight:600;color:var(--blue);
+  border-bottom:1px solid var(--border)}
+.calc2-title{display:flex;align-items:center;gap:12px}
 .calc2-title-text{flex:none}
 /* 标题栏右侧 A / B / C 类三个选项按钮：点击后填入对应私有网段 IP 与掩码信息 */
-.calc2-opts{display:flex;align-items:center;gap:56px;margin-left:100px}
-.calc2-opt{height:40px;min-width:110px;padding:0 12px;border:1px solid #C4D2E5;border-radius:2px;
-  background:var(--surface);color:#1B6FD0;font-size:16px}
-.calc2-opt:hover{background:var(--blue-50);border-color:#9CC0E8}
+.calc2-opts{display:flex;align-items:center;gap:8px;margin-left:12px}
+.calc2-opt{height:26px;min-width:48px;padding:0 10px;border:1px solid var(--border-2);border-radius:8px;
+  background:var(--surface);color:var(--text-2);font-size:12px}
+.calc2-opt:hover{border-color:var(--blue);color:var(--blue)}
 .calc2-opt.active{background:var(--blue);border-color:var(--blue);color:#fff}
-.calc2-inputs{padding:26px 22px 24px;border-bottom:1px solid #C9D6E8}
-.calc2-results{padding:24px 22px 8px}
-.calc2-line{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
-.calc2-line+.calc2-line{margin-top:20px}
-.calc2-label{flex:none;width:88px;text-align:right;font-size:16px;color:#3A4553}
-.calc2-label-auto{width:auto;margin-left:10px}
-.calc2-box,.calcm-box{width:88px;height:46px;flex:none;border:1px solid #C4D2E5;border-radius:2px;
-  background:var(--surface);padding:0 10px;font-size:19px;color:#243040;outline:none;text-align:left}
-.calc2-box:focus,.calcm-box:focus{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue-50)}
-.calc2-btn,.calcm-btn{height:46px;min-width:78px;padding:0 16px;border:1px solid #C4D2E5;border-radius:2px;
-  background:var(--blue-50);color:#1B6FD0;font-size:19px}
-.calc2-btn:hover,.calcm-btn:hover{background:#D6E8FA;border-color:#9CC0E8}
-.calc2-err{margin-left:108px;margin-top:10px}
-.calc2-notes{padding:22px 22px 26px;font-size:17px;color:#2B3440}
-.calc2-notes p+p{margin-top:16px}
-
-/* 右列两个功能模块：与左列同规格（含 zoom:.5 等比缩放），标题略大以贴合参考页。 */
-.calcm-card{border:1px solid #C9D6E8;border-radius:4px;background:var(--surface);
-  width:100%;align-self:flex-start;zoom:.5}
-.calcm-title{padding:14px 22px;font-size:26px;font-weight:600;color:#1B6FD0;border-bottom:1px solid #C9D6E8}
-.calcm-inputs{padding:26px 22px;border-bottom:1px solid #C9D6E8}
-.calcm-results{padding:24px 22px 26px}
-.calcm-line{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
-.calcm-line+.calcm-line{margin-top:20px}
-.calcm-label{flex:none;width:120px;text-align:right;font-size:18px;color:#3A4553}
-.calcm-label-spaced{margin-left:40px}
-.calcm-note{font-size:17px;color:var(--text-3);white-space:nowrap}
-.calcm-wide{width:180px}
-.calcm-err{margin-left:140px;margin-top:10px}
+.calc2-inputs,.calcm-inputs{padding:14px 18px;border-bottom:1px solid var(--border)}
+.calc2-results,.calcm-results{padding:14px 18px}
+.calc2-line,.calcm-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.calc2-line+.calc2-line,.calcm-line+.calcm-line{margin-top:10px}
+.calc2-label,.calcm-label{flex:none;width:66px;text-align:right;font-size:12px;color:var(--text-2)}
+.calc2-label-auto{width:auto;margin-left:6px}
+.calcm-label-spaced{margin-left:16px}
+.calcm-note{font-size:11px;color:var(--text-3);white-space:nowrap}
+/* 方框：与 .field input 一致的 8px 圆角、--border-2 边框、12px 字号与蓝色 focus */
+.calc2-box,.calcm-box{width:56px;height:36px;flex:none;padding:0 8px;
+  border:1px solid var(--border-2);border-radius:8px;background:var(--surface);
+  font-size:12px;color:var(--text);outline:none;text-align:left}
+.calc2-box:focus,.calcm-box:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(24,95,165,.09)}
+.calcm-wide{width:140px}
+/* 按钮：与 .btn / .btn.sm 一致的 8px 圆角与 12px 字号，主动作 primary */
+.calc2-btn,.calcm-btn{height:34px;min-width:50px;padding:0 12px;border:1px solid var(--border-2);
+  border-radius:8px;background:var(--surface);color:var(--text-2);font-size:12px}
+.calc2-btn:hover,.calcm-btn:hover{border-color:var(--blue);color:var(--blue)}
+.calc2-btn.primary,.calcm-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.calc2-btn.primary:hover,.calcm-btn.primary:hover{background:var(--blue-800);color:#fff}
+.calc2-err,.calcm-err{margin-left:74px;margin-top:8px}
+.calc2-notes{padding:12px 18px 14px;font-size:11px;color:var(--text-3)}
+.calc2-notes p+p{margin-top:6px}
 @media(max-width:1100px){
-  .calc2-title{font-size:17px}
-  .calc2-line,.calcm-line{gap:10px}
-  .calc2-label{width:76px;font-size:14px}
-  .calcm-label{width:100px;font-size:15px}
-  .calc2-box,.calcm-box{width:70px;height:40px;font-size:16px}
-  .calc2-btn,.calcm-btn{height:40px;min-width:64px;font-size:15px}
-  .calc2-notes{font-size:15px}
-  .calcm-title{font-size:21px}
-  .calcm-note{font-size:14px}
-  .calcm-wide{width:140px}
+  .calc2-box,.calcm-box{width:48px}
+  .calcm-wide{width:120px}
+  .calc2-label,.calcm-label{width:60px}
 }

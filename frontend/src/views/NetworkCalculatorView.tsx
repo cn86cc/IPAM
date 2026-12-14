@@ -130,7 +130,7 @@ function IpCalcModule() {
           <span className="calc2-label calc2-label-auto">掩码位</span>
           <input className="calc2-box" value={prefix} aria-label="掩码位"
             onChange={e => { setPrefix(e.target.value); setSelected('') }} />
-          <button className="calc2-btn" onClick={calculate}>计算</button>
+          <button className="calc2-btn primary" onClick={calculate}>计算</button>
           <button className="calc2-btn" onClick={clearAll}>清空</button>
         </div>
         {err && <div className="pf-line bad calc2-err"><Icon name="alert" size={12} />{err}</div>}
@@ -196,7 +196,7 @@ function HostCountModule() {
           <span className="calcm-label">需要数量</span>
           <input className="calcm-box" aria-label="需要数量" value={need}
             onChange={e => setNeed(e.target.value)} />
-          <button className="calcm-btn" onClick={calculate}>计算</button>
+          <button className="calcm-btn primary" onClick={calculate}>计算</button>
           <button className="calcm-btn" onClick={clearAll}>清空</button>
         </div>
         {err && <div className="pf-line bad calcm-err"><Icon name="alert" size={12} />{err}</div>}
@@ -257,7 +257,7 @@ function MaskCountModule() {
           <span className="calcm-label">掩码</span>
           <input className="calcm-box" aria-label="掩码输入" value={prefix}
             onChange={e => setPrefix(e.target.value)} />
-          <button className="calcm-btn" onClick={calculate}>计算</button>
+          <button className="calcm-btn primary" onClick={calculate}>计算</button>
           <button className="calcm-btn" onClick={clearAll}>清空</button>
         </div>
         {err && <div className="pf-line bad calcm-err"><Icon name="alert" size={12} />{err}</div>}
