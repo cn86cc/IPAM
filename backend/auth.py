@@ -43,10 +43,10 @@ LOCK_MINUTES = 5
 MODULES: list[dict[str, str]] = [
     {"key": "dashboard", "label": "概览看板", "group": "工作台"},
     {"key": "spaces", "label": "地址空间树", "group": "地址管理"},
+    {"key": "calculator", "label": "网络计算器", "group": "地址管理"},
     {"key": "allocation", "label": "IP 分配/回收", "group": "地址管理"},
     {"key": "subnets", "label": "子网划分", "group": "地址管理"},
     {"key": "vrf", "label": "VRF 地址平面", "group": "地址管理"},
-    {"key": "calculator", "label": "网络计算器", "group": "地址管理"},
     {"key": "devices", "label": "设备", "group": "设备管理"},
     {"key": "racks", "label": "机柜", "group": "设备管理"},
     {"key": "links", "label": "链路", "group": "设备管理"},
