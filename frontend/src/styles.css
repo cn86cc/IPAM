@@ -1221,8 +1221,12 @@ tbody tr:last-child td{border-bottom:none}
 /* 网络计算器：私有地址类别选项右侧的地址范围文字（纯文字，无控件） */
 .calc-range{font-size:11px;color:var(--text-3);white-space:nowrap}
 
-/* 网络计算器：离线子网计算器（参考页复刻）。所有方框均为可自由输入的 input。 */
-.calc2-card{border:1px solid #C9D6E8;border-radius:4px;background:var(--surface)}
+/* 网络计算器：离线子网计算器（参考页复刻）。所有方框均为可自由输入的 input。
+   2026-12-14 用户要求「等比例缩小为二分之一」：整卡用 zoom:.5 等比缩放（边框、字号、
+   方框、间距、底部说明全部同步减半），width:50% 在缩放坐标系里正好是父容器的一半宽，
+   align-self:flex-start 避免被 stack-col 拉伸回满宽。 */
+.calc2-card{border:1px solid #C9D6E8;border-radius:4px;background:var(--surface);
+  width:50%;align-self:flex-start;zoom:.5}
 .calc2-title{padding:14px 22px;font-size:20px;font-weight:600;color:#1B6FD0;border-bottom:1px solid #C9D6E8}
 .calc2-inputs{padding:26px 22px 24px;border-bottom:1px solid #C9D6E8}
 .calc2-results{padding:24px 22px 8px}

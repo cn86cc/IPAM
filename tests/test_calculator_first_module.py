@@ -193,6 +193,19 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
                     ".calc2-notes{"):
             self.assertIn(cls, self.css)
 
+    def test_half_scale_zoom(self) -> None:
+        """用户要求「等比例缩小为二分之一」：整卡 zoom:.5，宽高各半、内部声明不改。"""
+        card = self.css[self.css.index(".calc2-card{"):]
+        card = card[:card.index("}") + 1]
+        for decl in ("width:50%", "align-self:flex-start", "zoom:.5"):
+            self.assertIn(decl, card)
+        # 缩放靠 zoom 统一完成，方框 / 字号 / 间距等原始声明保持参考页口径
+        for decl in ("width:88px;height:46px", "font-size:19px", "font-size:20px",
+                     "font-size:16px", "font-size:17px", "gap:20px",
+                     ".calc2-line+.calc2-line{margin-top:20px}"):
+            self.assertIn(decl, self.css)
+        self.assertIn("@media(max-width:1100px){", self.css)
+
 
 if __name__ == "__main__":
     unittest.main()
