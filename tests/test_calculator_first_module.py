@@ -1,14 +1,16 @@
-"""网络计算器第一个模块「私有地址类别」与页头功能介绍的契约回归。
+"""网络计算器页面契约回归：第一个模块「私有地址类别」+ 页头功能介绍 + 离线子网计算器。
 
 演进过程
 --------
 1. 先写第一个模块：A / B / C 类私有子网三个文字选项（纯文字提示）；
 2. 红框位置补充各自的地址范围与掩码；
 3. 删除绿框内的提示文字（卡片 hint、卡内提示语、页面底部全局统计口径说明），
-   并把红框内的页头描述改为「本页面功能介绍」。
+   并把红框内的页头描述改为「本页面功能介绍」；
+4. 按参考截图新增第二个模块「网络和IP地址计算器」：所有方框（含结果方框）
+   均可自由输入，点「计算」用本地纯函数 ./subnetCalc.ts 回填，点「清空」全部置空。
 
-当前状态：一张 Card + 三行「选项名 + 地址范围/掩码」纯文字；页头描述为四行功能介绍；
-不含任何交互控件、计算逻辑、后端请求与地址库读写。
+约束（用户 2026-12-14）：本页面为离线计算页面，所有子网信息与其它页面不冲突、不共用；
+计算全在浏览器本地完成，不请求后端、不读写地址库、不依赖 VRF 地址平面。
 运行：.venv/bin/python -m unittest discover -s tests
 """
 from __future__ import annotations
@@ -18,23 +20,32 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VIEW = ROOT / "frontend" / "src" / "views" / "NetworkCalculatorView.tsx"
+CALC = ROOT / "frontend" / "src" / "views" / "subnetCalc.ts"
 APP = ROOT / "frontend" / "src" / "App.tsx"
 CSS = ROOT / "frontend" / "src" / "styles.css"
+AUTH = ROOT / "backend" / "auth.py"
 
 
 class CalculatorFirstModuleTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.src = VIEW.read_text(encoding="utf-8")
+        cls.calc = CALC.read_text(encoding="utf-8")
         cls.app = APP.read_text(encoding="utf-8")
         cls.css = CSS.read_text(encoding="utf-8")
+        cls.auth = AUTH.read_text(encoding="utf-8")
+        # 第一个模块（纯文字 Card）的源码片段，用于把「无控件」断言限定在该模块内
+        start = cls.src.index('<Card title="私有地址类别">')
+        cls.first_card = cls.src[start:cls.src.index("</Card>", start)]
 
     # ------------------------------------------------------------ 卡片与提示语删除
     def test_single_card_without_hint(self) -> None:
         self.assertIn('<Card title="私有地址类别">', self.src)
         self.assertEqual(self.src.count("<Card "), 1)
         self.assertNotIn('hint="纯文字提示"', self.src)
-        self.assertIn("import { Card } from '../components/ui'", self.src)
+        self.assertIn("import { Card, Icon } from '../components/ui'", self.src)
+        self.assertIn('<div className="calc2-card">', self.src)
+        self.assertIn('<div className="stack-col">', self.src)
 
     def test_hint_texts_removed(self) -> None:
         """绿框内的提示文字全部删除。"""
@@ -86,17 +97,24 @@ class CalculatorFirstModuleTest(unittest.TestCase):
             self.assertIn(f'<div className="inline"><b>{label}</b><small className="calc-range">{text}</small></div>', self.src)
         self.assertIn(".calc-range{font-size:11px;color:var(--text-3);white-space:nowrap}", self.css)
 
-    # ------------------------------------------------------------ 只读与无交互
+    # ------------------------------------------------------------ 第一模块只读与无交互
     def test_no_interactive_controls(self) -> None:
+        """纯文字约束只针对第一个模块；第二个模块本身要求所有方框可输入。"""
         for banned in ("<button", "<input", "<select", "<textarea", "onClick",
                        "onChange", "useState", "useMemo", "useEffect", "<Segmented"):
-            self.assertNotIn(banned, self.src, f"纯文字模块不应包含 {banned}")
+            self.assertNotIn(banned, self.first_card, f"纯文字模块不应包含 {banned}")
 
     def test_no_computation_or_backend_access(self) -> None:
+        """整页均不得请求后端 / 读写地址库；本地纯函数计算是允许的。"""
         for banned in ("api.", "fetch(", "/api/", "csvDownload", "parseCidr",
                        "calcNetwork", "splitSubnets", "ipam.db", "X-IPAM-VRF"):
-            self.assertNotIn(banned, self.src, f"第一个模块不应包含 {banned}")
-        self.assertIn("不做交互、不做计算、不请求后端", self.src)
+            self.assertNotIn(banned, self.src, f"离线计算页不应包含 {banned}")
+        self.assertIn("不请求后端、不读写地址库", self.src)
+        self.assertIn("离线计算页面", self.src)
+        # calculator 不进入后端路径规则（离线页，不与其它页面共用地址数据）
+        rules = self.auth[self.auth.index("PATH_MODULE_RULES"):]
+        rules = rules[:rules.index("}") + 1] if "}" in rules else rules
+        self.assertNotIn("calculator", rules)
 
     def test_navigation_order_unchanged(self) -> None:
         """本轮不改导航顺序。"""
@@ -108,6 +126,72 @@ class CalculatorFirstModuleTest(unittest.TestCase):
 
     def test_view_still_renders_without_props(self) -> None:
         self.assertIn("{view === 'calculator' && <NetworkCalculatorView />}", self.app)
+
+
+class OfflineSubnetCalculatorTest(unittest.TestCase):
+    """第二个模块：参考页复刻的「网络和IP地址计算器」，离线、方框全部可输入。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = VIEW.read_text(encoding="utf-8")
+        cls.calc = CALC.read_text(encoding="utf-8")
+        cls.css = CSS.read_text(encoding="utf-8")
+
+    def test_module_title_and_labels(self) -> None:
+        self.assertIn('<div className="calc2-title">网络和IP地址计算器</div>', self.src)
+        static = ["输入IP", "掩码位"]
+        self.assertEqual([self.src.index(f'>{t}</span>') for t in static],
+                         sorted(self.src.index(f'>{t}</span>') for t in static))
+        rows = ["可用IP", "掩码", "网络", "第一可用", "最后可用", "广播"]
+        pos = [self.src.index(f"label: '{t}'") for t in rows]
+        self.assertEqual(pos, sorted(pos))
+        self.assertEqual(self.src.count("{ key: 'usable', label: '可用IP', count: 1 }"), 1)
+        self.assertEqual(self.src.count("count: 4 }"), 5)
+        self.assertIn('<button className="calc2-btn" onClick={calculate}>计算</button>', self.src)
+        self.assertIn('<button className="calc2-btn" onClick={clearAll}>清空</button>', self.src)
+        self.assertIn("显示网络，广播，第一次和最后一个给定的网络地址", self.src)
+        self.assertIn("CIDR格式（CIDR=无类别域间路由选择）", self.src)
+
+    def test_all_boxes_are_freely_editable_inputs(self) -> None:
+        """输入 IP、掩码位、结果方框三类 input 都受控于 state 且无只读限制。"""
+        self.assertEqual(self.src.count('className="calc2-box"'), 3)
+        self.assertEqual(self.src.count("onChange={e =>"), 3)
+        self.assertNotIn("readOnly", self.src)
+        self.assertNotIn("disabled", self.src)
+        self.assertNotIn('type="number"', self.src)
+
+    def test_initial_values_match_reference(self) -> None:
+        for text in ("usable: '254'", "mask: ['255', '255', '255', '0']",
+                     "network: ['10', '0', '0', '0']", "first: ['10', '0', '0', '1']",
+                     "last: ['10', '0', '0', '254']", "broadcast: ['10', '0', '0', '255']"):
+            self.assertIn(text, self.src)
+        self.assertIn("useState<Box4>(['10', '0', '0', '5'])", self.src)
+        self.assertIn("useState('24')", self.src)
+        self.assertIn("useState<Results>(INITIAL)", self.src)
+
+    def test_local_pure_calculation_core(self) -> None:
+        self.assertIn("import { calcSubnet, parseBox, parsePrefix } from './subnetCalc'", self.src)
+        for banned in ("api.", "fetch(", "/api/", "document.", "window.", "localStorage", "ipam.db"):
+            self.assertNotIn(banned, self.calc, f"计算核心不应包含 {banned}")
+        self.assertIn(">>> 0", self.calc)
+        self.assertIn("prefix === 31", self.calc)
+        self.assertIn("prefix === 32", self.calc)
+        self.assertIn("RFC 3021", self.calc)
+        self.assertIn("export function calcSubnet", self.calc)
+
+    def test_calculate_and_clear_behaviour(self) -> None:
+        self.assertIn("const octets = ip.map(parseBox)", self.src)
+        self.assertIn("const p = parsePrefix(prefix)", self.src)
+        self.assertIn("calcSubnet(octets as number[], p)", self.src)
+        self.assertIn("请输入合法的 IPv4 地址（4 段 0–255）与掩码位（0–32）", self.src)
+        self.assertIn("setResults(EMPTY)", self.src)
+        self.assertIn("setIp(['', '', '', ''])", self.src)
+
+    def test_styles_present(self) -> None:
+        for cls in (".calc2-card{", ".calc2-title{", ".calc2-inputs{", ".calc2-results{",
+                    ".calc2-line{", ".calc2-label{", ".calc2-box{", ".calc2-btn{",
+                    ".calc2-notes{"):
+            self.assertIn(cls, self.css)
 
 
 if __name__ == "__main__":
