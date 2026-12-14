@@ -35,8 +35,8 @@ interface Toast { id: number; msg: string; kind: 'ok' | 'error' }
 const NAV: { key: View; label: string; icon: string; group: string;
   badge?: 'diffs' | 'tickets' }[] = [
   { key: 'dashboard', label: '概览看板', icon: 'grid', group: '工作台' },
+  { key: 'calculator', label: '网络计算器', icon: 'calculator', group: '工作台' },
   { key: 'spaces', label: '地址空间树', icon: 'layers', group: '地址管理' },
-  { key: 'calculator', label: '网络计算器', icon: 'calculator', group: '地址管理' },
   { key: 'subnets', label: '子网划分', icon: 'split', group: '地址管理' },
   { key: 'allocation', label: 'IP 分配/回收', icon: 'swap', group: '地址管理' },
   { key: 'vrf', label: 'VRF 地址平面', icon: 'database', group: '地址管理' },

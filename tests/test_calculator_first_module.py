@@ -116,13 +116,21 @@ class CalculatorFirstModuleTest(unittest.TestCase):
         rules = rules[:rules.index("}") + 1] if "}" in rules else rules
         self.assertNotIn("calculator", rules)
 
-    def test_navigation_order_unchanged(self) -> None:
-        """本轮不改导航顺序。"""
+    def test_navigation_moved_to_workbench(self) -> None:
+        """用户要求「整体挪动位置到工作台的概览看板后面」：前端 NAV 与后端 MODULES 同步。"""
         self.assertIn(
-            "{ key: 'spaces', label: '地址空间树', icon: 'layers', group: '地址管理' },\n"
-            "  { key: 'calculator', label: '网络计算器', icon: 'calculator', group: '地址管理' },\n"
+            "{ key: 'dashboard', label: '概览看板', icon: 'grid', group: '工作台' },\n"
+            "  { key: 'calculator', label: '网络计算器', icon: 'calculator', group: '工作台' },\n"
+            "  { key: 'spaces', label: '地址空间树', icon: 'layers', group: '地址管理' },\n"
             "  { key: 'subnets', label: '子网划分', icon: 'split', group: '地址管理' },",
             self.app)
+        self.assertIn(
+            '{"key": "dashboard", "label": "概览看板", "group": "工作台"},\n'
+            '    {"key": "calculator", "label": "网络计算器", "group": "工作台"},\n'
+            '    {"key": "spaces", "label": "地址空间树", "group": "地址管理"},',
+            self.auth)
+        # NAV_GROUPS 分组顺序不变，工作台仍是第一组
+        self.assertIn("const NAV_GROUPS = ['工作台', '地址管理'", self.app)
 
     def test_view_still_renders_without_props(self) -> None:
         self.assertIn("{view === 'calculator' && <NetworkCalculatorView />}", self.app)
