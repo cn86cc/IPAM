@@ -67,7 +67,7 @@ const VIEW_META: Record<View, { title: string; desc: string }> = {
   subnets: { title: '子网划分', desc: 'CIDR 等分计算、与当前地址平面内已有前缀的重叠校验，勾选后批量划入该平面' },
   tickets: { title: '分配申请', desc: '提交分配 / 回收 / 扩容申请，进入审批队列；工单绑定到当前地址平面' },
   vrf: { title: 'VRF 地址平面', desc: '独立地址平面总览：每个 VRF 拥有彼此隔离的地址空间，同一 CIDR / IP 可跨平面重复登记；支持自定义页面文案、平面增删改与引用级联、逐平面容量统计，并可从顶栏切换当前平面' },
-  calculator: { title: '网络计算器', desc: '离线纯计算工具：IP/CIDR 计算、子网掩码互转、按主机数或子网数反算掩码、进制转换与等分子网清单；不读写地址库、不依赖当前 VRF 地址平面' },
+  calculator: { title: '网络计算器', desc: '预留页面，暂未放置内容' },
   devices: { title: '设备', desc: '网络设备资产台账：名称、角色、厂商型号、管理 IP、所属位置 / 机柜 U 位、所属 VRF 地址平面与运行状态；可按所属平面筛选与统计，角色字段从「角色」字典中下拉选择，管理 IP 自动回查同平面地址空间树，设备编号可再次编辑' },
   device_roles: { title: '角色', desc: '角色字典：维护新建 / 编辑设备时角色下拉的可选项，预置 8 个角色不可删除，自定义角色可新增、改名、停用与删除；改名自动同步已引用设备，删除前校验引用，停用后不再出现在下拉中' },
   racks: { title: '机柜', desc: '机柜容量与 U 位占用：点击清单进入机柜正视图二级页面，默认完整机柜模式，支持拖拽调整设备 U 位与选中设备直接编辑，机柜编号可再次编辑' },
@@ -650,7 +650,7 @@ function MainConsole() {
                 <SubnetPlannerView refreshKey={refreshKey} onChanged={refresh} notify={notify}
                   initialParent={subnetParent ?? undefined} />
               )}
-              {view === 'calculator' && <NetworkCalculatorView notify={notify} />}
+              {view === 'calculator' && <NetworkCalculatorView />}
               {view === 'tickets' && (
                 <TicketsView focus="create" refreshKey={refreshKey} onChanged={refresh} notify={notify} />
               )}
