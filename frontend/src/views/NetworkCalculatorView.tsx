@@ -13,9 +13,9 @@ export default function NetworkCalculatorView() {
         请选择要计算的私有子网类别：
       </div>
       <div className="kv">
-        <div><b>A 类私有子网</b></div>
-        <div><b>B 类私有子网</b></div>
-        <div><b>C 类私有子网</b></div>
+        <div className="inline"><b>A 类私有子网</b><small className="calc-range">10.0.0.0/8，掩码 255.0.0.0</small></div>
+        <div className="inline"><b>B 类私有子网</b><small className="calc-range">172.16.0.0/12，掩码 255.240.0.0</small></div>
+        <div className="inline"><b>C 类私有子网</b><small className="calc-range">192.168.0.0/16，掩码 255.255.0.0</small></div>
       </div>
     </Card>
   )

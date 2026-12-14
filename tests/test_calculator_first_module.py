@@ -41,6 +41,23 @@ class CalculatorFirstModuleTest(unittest.TestCase):
         self.assertIn('className="kv"', self.src)
         self.assertGreater(self.src.index('className="kv"'), self.src.index("请选择要计算的私有子网类别："))
 
+    def test_address_ranges_and_masks(self) -> None:
+        """红框位置补充的三组地址范围与掩码，纯文字、顺序与选项一致。"""
+        expected = [
+            "10.0.0.0/8，掩码 255.0.0.0",
+            "172.16.0.0/12，掩码 255.240.0.0",
+            "192.168.0.0/16，掩码 255.255.0.0",
+        ]
+        for text in expected:
+            self.assertIn(f'<small className="calc-range">{text}</small>', self.src)
+        pos = [self.src.index(f'<small className="calc-range">{t}</small>') for t in expected]
+        self.assertEqual(pos, sorted(pos))
+        # 每个选项与其地址范围在同一个网格单元内、范围紧跟在选项名之后
+        for label, text in zip(["A 类私有子网", "B 类私有子网", "C 类私有子网"], expected):
+            self.assertIn(f'<div className="inline"><b>{label}</b><small className="calc-range">{text}</small></div>', self.src)
+        css = (ROOT / "frontend" / "src" / "styles.css").read_text(encoding="utf-8")
+        self.assertIn(".calc-range{font-size:11px;color:var(--text-3);white-space:nowrap}", css)
+
     def test_no_interactive_controls(self) -> None:
         for banned in ("<button", "<input", "<select", "<textarea", "onClick",
                        "onChange", "useState", "useMemo", "useEffect", "<Segmented"):

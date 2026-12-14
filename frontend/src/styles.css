@@ -1217,3 +1217,6 @@ tbody tr:last-child td{border-bottom:none}
 .pd-tabbar{display:flex;align-items:center;justify-content:space-between;gap:10px;
   flex-wrap:wrap;margin-bottom:12px}
 @media(max-width:1180px){.pd-columns{grid-template-columns:minmax(0,1fr)}}
+
+/* 网络计算器：私有地址类别选项右侧的地址范围文字（纯文字，无控件） */
+.calc-range{font-size:11px;color:var(--text-3);white-space:nowrap}
