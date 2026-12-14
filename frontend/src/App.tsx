@@ -67,7 +67,10 @@ const VIEW_META: Record<View, { title: string; desc: string }> = {
   subnets: { title: '子网划分', desc: 'CIDR 等分计算、与当前地址平面内已有前缀的重叠校验，勾选后批量划入该平面' },
   tickets: { title: '分配申请', desc: '提交分配 / 回收 / 扩容申请，进入审批队列；工单绑定到当前地址平面' },
   vrf: { title: 'VRF 地址平面', desc: '独立地址平面总览：每个 VRF 拥有彼此隔离的地址空间，同一 CIDR / IP 可跨平面重复登记；支持自定义页面文案、平面增删改与引用级联、逐平面容量统计，并可从顶栏切换当前平面' },
-  calculator: { title: '网络计算器', desc: '预留页面，暂未放置内容' },
+  calculator: { title: '网络计算器', desc: '核心功能\n'
+    + '子网划分与掩码计算：根据给定的 IP 地址和掩码位（CIDR 前缀），自动计算网络地址、广播地址、可用主机地址范围及最大主机数。\n'
+    + 'IP 地址换算：支持 IP 地址在十进制、二进制、十六进制等不同进制间的相互转换，以及点分十进制格式与位格式的转换。\n'
+    + '网络参数识别：自动判断 IP 地址类别（A/B/C 类），显示子网位、主机位数量及通配符掩码等关键参数。' },
   devices: { title: '设备', desc: '网络设备资产台账：名称、角色、厂商型号、管理 IP、所属位置 / 机柜 U 位、所属 VRF 地址平面与运行状态；可按所属平面筛选与统计，角色字段从「角色」字典中下拉选择，管理 IP 自动回查同平面地址空间树，设备编号可再次编辑' },
   device_roles: { title: '角色', desc: '角色字典：维护新建 / 编辑设备时角色下拉的可选项，预置 8 个角色不可删除，自定义角色可新增、改名、停用与删除；改名自动同步已引用设备，删除前校验引用，停用后不再出现在下拉中' },
   racks: { title: '机柜', desc: '机柜容量与 U 位占用：点击清单进入机柜正视图二级页面，默认完整机柜模式，支持拖拽调整设备 U 位与选中设备直接编辑，机柜编号可再次编辑' },
@@ -676,11 +679,13 @@ function MainConsole() {
                 <UsersView refreshKey={refreshKey} onChanged={refresh} notify={notify} />
               )}
 
-              <p className="footnote">
-                统计口径：当前地址平面 <b>{vrf === 'all' ? '全部 VRF（汇总）' : vrf}</b> 的纳管地址为 {dash.subnet_count} 个子网共 {dash.total.toLocaleString()} 个地址（网段规模按 CIDR 实时推导），
-                扣除网络号 / 网关 / 广播 {dash.retained} 个；可用地址按前缀区间减去已登记占用实时推导，不预生成数据行。
-                唯一键为 (VRF, CIDR) / (VRF, IP)，同一网段可跨平面复用；容量阈值 {dash.thresholds.warn}% / {dash.thresholds.crit}%。
-              </p>
+              {view !== 'calculator' && (
+                <p className="footnote">
+                  统计口径：当前地址平面 <b>{vrf === 'all' ? '全部 VRF（汇总）' : vrf}</b> 的纳管地址为 {dash.subnet_count} 个子网共 {dash.total.toLocaleString()} 个地址（网段规模按 CIDR 实时推导），
+                  扣除网络号 / 网关 / 广播 {dash.retained} 个；可用地址按前缀区间减去已登记占用实时推导，不预生成数据行。
+                  唯一键为 (VRF, CIDR) / (VRF, IP)，同一网段可跨平面复用；容量阈值 {dash.thresholds.warn}% / {dash.thresholds.crit}%。
+                </p>
+              )}
             </>
           )}
         </main>
