@@ -138,7 +138,7 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
         cls.css = CSS.read_text(encoding="utf-8")
 
     def test_module_title_and_labels(self) -> None:
-        self.assertIn('<div className="calc2-title">网络和IP地址计算器</div>', self.src)
+        self.assertIn('<span className="calc2-title-text">网络和IP地址计算器</span>', self.src)
         static = ["输入IP", "掩码位"]
         self.assertEqual([self.src.index(f'>{t}</span>') for t in static],
                          sorted(self.src.index(f'>{t}</span>') for t in static))
@@ -180,9 +180,11 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
         self.assertIn("export function calcSubnet", self.calc)
 
     def test_calculate_and_clear_behaviour(self) -> None:
-        self.assertIn("const octets = ip.map(parseBox)", self.src)
-        self.assertIn("const p = parsePrefix(prefix)", self.src)
+        self.assertIn("const octets = nextIp.map(parseBox)", self.src)
+        self.assertIn("const p = parsePrefix(nextPrefix)", self.src)
         self.assertIn("calcSubnet(octets as number[], p)", self.src)
+        self.assertIn("function applyValues(nextIp: Box4, nextPrefix: string)", self.src)
+        self.assertIn("function calculate() { applyValues(ip, prefix) }", self.src)
         self.assertIn("请输入合法的 IPv4 地址（4 段 0–255）与掩码位（0–32）", self.src)
         self.assertIn("setResults(EMPTY)", self.src)
         self.assertIn("setIp(['', '', '', ''])", self.src)
@@ -192,6 +194,29 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
                     ".calc2-line{", ".calc2-label{", ".calc2-box{", ".calc2-btn{",
                     ".calc2-notes{"):
             self.assertIn(cls, self.css)
+
+    def test_class_option_buttons(self) -> None:
+        """标题栏右侧 A/B/C 类三个按钮：内置数据、点击填入并立即回填、选中态、清选中。"""
+        self.assertIn("interface PrivateClass { key: string; label: string; ip: Box4; prefix: string }", self.src)
+        for decl in (
+            "{ key: 'A', label: 'A 类', ip: ['10', '0', '0', '0'], prefix: '8' }",
+            "{ key: 'B', label: 'B 类', ip: ['172', '16', '0', '0'], prefix: '12' }",
+            "{ key: 'C', label: 'C 类', ip: ['192', '168', '0', '0'], prefix: '16' }",
+        ):
+            self.assertIn(decl, self.src)
+        self.assertIn("const PRIVATE_CLASSES: PrivateClass[] = [", self.src)
+        self.assertIn("{PRIVATE_CLASSES.map(c => (", self.src)
+        self.assertIn("className={`calc2-opt${selected === c.key ? ' active' : ''}`}", self.src)
+        self.assertIn('aria-label={`${c.label}私有子网`}', self.src)
+        self.assertIn("onClick={() => chooseClass(c)}", self.src)
+        self.assertIn("function chooseClass(c: PrivateClass)", self.src)
+        for decl in ("setIp(c.ip)", "setPrefix(c.prefix)", "setSelected(c.key)", "applyValues(c.ip, c.prefix)"):
+            self.assertIn(decl, self.src)
+        self.assertIn("setSelected('')", self.src)
+        self.assertEqual(self.src.count("setSelected('')"), 3)  # 输入 IP / 掩码位手改 + 清空
+        for cls in (".calc2-opts{", ".calc2-opt{", ".calc2-opt.active{"):
+            self.assertIn(cls, self.css)
+        self.assertIn("gap:56px;margin-left:100px", self.css)
 
     def test_half_scale_zoom(self) -> None:
         """用户要求「等比例缩小为二分之一」：整卡 zoom:.5，宽高各半、内部声明不改。"""

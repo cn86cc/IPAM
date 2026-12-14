@@ -1227,7 +1227,15 @@ tbody tr:last-child td{border-bottom:none}
    align-self:flex-start 避免被 stack-col 拉伸回满宽。 */
 .calc2-card{border:1px solid #C9D6E8;border-radius:4px;background:var(--surface);
   width:50%;align-self:flex-start;zoom:.5}
-.calc2-title{padding:14px 22px;font-size:20px;font-weight:600;color:#1B6FD0;border-bottom:1px solid #C9D6E8}
+.calc2-title{padding:14px 22px;font-size:20px;font-weight:600;color:#1B6FD0;border-bottom:1px solid #C9D6E8;
+  display:flex;align-items:center}
+.calc2-title-text{flex:none}
+/* 标题栏右侧 A / B / C 类三个选项按钮：点击后填入对应私有网段 IP 与掩码信息 */
+.calc2-opts{display:flex;align-items:center;gap:56px;margin-left:100px}
+.calc2-opt{height:40px;min-width:110px;padding:0 12px;border:1px solid #C4D2E5;border-radius:2px;
+  background:var(--surface);color:#1B6FD0;font-size:16px}
+.calc2-opt:hover{background:var(--blue-50);border-color:#9CC0E8}
+.calc2-opt.active{background:var(--blue);border-color:var(--blue);color:#fff}
 .calc2-inputs{padding:26px 22px 24px;border-bottom:1px solid #C9D6E8}
 .calc2-results{padding:24px 22px 8px}
 .calc2-line{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
