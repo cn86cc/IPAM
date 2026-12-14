@@ -29,24 +29,54 @@ export function fromOctets(octets: number[]): number | null {
   return ((((octets[0] * 256 + octets[1]) * 256 + octets[2]) * 256 + octets[3]) >>> 0)
 }
 
+/** 掩码位对应的 32 位掩码数；非法返回 null。 */
+export function maskNumber(prefix: number): number | null {
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null
+  return prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0
+}
+
+/** 掩码位对应的点分十进制掩码四段；非法返回 null。 */
+export function maskOctets(prefix: number): Octets | null {
+  const m = maskNumber(prefix)
+  return m === null ? null : toOctets(m)
+}
+
+/** 该前缀的地址总数与可用地址数（口径与 calcSubnet 一致）。 */
+export function prefixCounts(prefix: number): { total: number; usable: number } | null {
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null
+  const total = 2 ** (32 - prefix)
+  const usable = prefix === 31 ? 2 : prefix === 32 ? 1 : total - 2
+  return { total, usable }
+}
+
+/** 容纳 need 个可用主机所需的最大掩码位（最小子网）；无解返回 null。 */
+export function prefixForHosts(need: number): number | null {
+  if (!Number.isInteger(need) || need < 1 || need > 2 ** 32 - 2) return null
+  for (let p = 32; p >= 0; p--) {
+    const c = prefixCounts(p)
+    if (c && c.usable >= need) return p
+  }
+  return null
+}
+
 /** 依据 4 段 IP 与掩码位计算网络参数；输入非法返回 null。 */
 export function calcSubnet(octets: number[], prefix: number): SubnetCalcResult | null {
   const ip = fromOctets(octets)
-  if (ip === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null
-  const maskNum = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0
+  const maskNum = maskNumber(prefix)
+  const counts = prefixCounts(prefix)
+  if (ip === null || maskNum === null || !counts) return null
   const network = (ip & maskNum) >>> 0
   const broadcast = (network | ((~maskNum) >>> 0)) >>> 0
-  const total = 2 ** (32 - prefix)
-  let first: number, last: number, usable: number
+  let first: number, last: number
   if (prefix === 31) {
-    first = network; last = broadcast; usable = 2
+    first = network; last = broadcast
   } else if (prefix === 32) {
-    first = network; last = network; usable = 1
+    first = network; last = network
   } else {
-    first = network + 1; last = broadcast - 1; usable = total - 2
+    first = network + 1; last = broadcast - 1
   }
   return {
-    usable, mask: toOctets(maskNum), network: toOctets(network),
+    usable: counts.usable, mask: toOctets(maskNum), network: toOctets(network),
     first: toOctets(first), last: toOctets(last), broadcast: toOctets(broadcast),
   }
 }
@@ -65,4 +95,12 @@ export function parsePrefix(text: string): number | null {
   if (!/^\d{1,2}$/.test(s)) return null
   const n = Number(s)
   return n >= 0 && n <= 32 ? n : null
+}
+
+/** 严格解析「需要数量」方框：只接受 1–4294967294 的十进制整数。 */
+export function parseCount(text: string): number | null {
+  const s = String(text ?? '').trim()
+  if (!/^\d{1,10}$/.test(s)) return null
+  const n = Number(s)
+  return n >= 1 && n <= 2 ** 32 - 2 ? n : null
 }

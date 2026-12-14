@@ -153,9 +153,11 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
         self.assertIn("CIDR格式（CIDR=无类别域间路由选择）", self.src)
 
     def test_all_boxes_are_freely_editable_inputs(self) -> None:
-        """输入 IP、掩码位、结果方框三类 input 都受控于 state 且无只读限制。"""
+        """三个模块的输入与结果方框都受控于 state 且无只读限制。"""
         self.assertEqual(self.src.count('className="calc2-box"'), 3)
-        self.assertEqual(self.src.count("onChange={e =>"), 3)
+        self.assertIn('className="calcm-box"', self.src)
+        self.assertIn('className="calcm-box calcm-wide"', self.src)
+        self.assertGreaterEqual(self.src.count("onChange={e =>"), 3)
         self.assertNotIn("readOnly", self.src)
         self.assertNotIn("disabled", self.src)
         self.assertNotIn('type="number"', self.src)
@@ -170,14 +172,17 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
         self.assertIn("useState<Results>(INITIAL)", self.src)
 
     def test_local_pure_calculation_core(self) -> None:
-        self.assertIn("import { calcSubnet, parseBox, parsePrefix } from './subnetCalc'", self.src)
+        for fn in ("calcSubnet", "parseBox", "parsePrefix", "parseCount",
+                   "maskOctets", "prefixCounts", "prefixForHosts"):
+            self.assertIn(fn, self.src[:self.src.index("from './subnetCalc'")])
         for banned in ("api.", "fetch(", "/api/", "document.", "window.", "localStorage", "ipam.db"):
             self.assertNotIn(banned, self.calc, f"计算核心不应包含 {banned}")
         self.assertIn(">>> 0", self.calc)
         self.assertIn("prefix === 31", self.calc)
         self.assertIn("prefix === 32", self.calc)
         self.assertIn("RFC 3021", self.calc)
-        self.assertIn("export function calcSubnet", self.calc)
+        for fn in ("calcSubnet", "maskNumber", "maskOctets", "prefixCounts", "prefixForHosts", "parseCount"):
+            self.assertIn(f"export function {fn}", self.calc)
 
     def test_calculate_and_clear_behaviour(self) -> None:
         self.assertIn("const octets = nextIp.map(parseBox)", self.src)
@@ -191,8 +196,9 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
 
     def test_styles_present(self) -> None:
         for cls in (".calc2-card{", ".calc2-title{", ".calc2-inputs{", ".calc2-results{",
-                    ".calc2-line{", ".calc2-label{", ".calc2-box{", ".calc2-btn{",
-                    ".calc2-notes{"):
+                    ".calc2-line{", ".calc2-label{", ".calc2-box,.calcm-box{", ".calc2-btn,.calcm-btn{",
+                    ".calc2-notes{", ".calc2-modules{", ".calc2-col{", ".calcm-card{",
+                    ".calcm-title{", ".calcm-line{", ".calcm-label{", ".calcm-note{", ".calcm-wide{"):
             self.assertIn(cls, self.css)
 
     def test_class_option_buttons(self) -> None:
@@ -222,14 +228,84 @@ class OfflineSubnetCalculatorTest(unittest.TestCase):
         """用户要求「等比例缩小为二分之一」：整卡 zoom:.5，宽高各半、内部声明不改。"""
         card = self.css[self.css.index(".calc2-card{"):]
         card = card[:card.index("}") + 1]
-        for decl in ("width:50%", "align-self:flex-start", "zoom:.5"):
+        for decl in ("width:100%", "align-self:flex-start", "zoom:.5"):
             self.assertIn(decl, card)
+        modules = self.css[self.css.index(".calc2-modules{"):]
+        modules = modules[:modules.index("}") + 1]
+        self.assertIn("grid-template-columns:repeat(2,minmax(0,1fr))", modules)
+        ext = self.css[self.css.index(".calcm-card{"):]
+        ext = ext[:ext.index("}") + 1]
+        for decl in ("width:100%", "align-self:flex-start", "zoom:.5"):
+            self.assertIn(decl, ext)
         # 缩放靠 zoom 统一完成，方框 / 字号 / 间距等原始声明保持参考页口径
         for decl in ("width:88px;height:46px", "font-size:19px", "font-size:20px",
                      "font-size:16px", "font-size:17px", "gap:20px",
                      ".calc2-line+.calc2-line{margin-top:20px}"):
             self.assertIn(decl, self.css)
         self.assertIn("@media(max-width:1100px){", self.css)
+
+
+class FunctionModulesTest(unittest.TestCase):
+    """功能模块区：等分两列，右列新增的两个功能模块。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = VIEW.read_text(encoding="utf-8")
+        cls.calc = CALC.read_text(encoding="utf-8")
+        cls.css = CSS.read_text(encoding="utf-8")
+
+    def test_two_equal_columns_layout(self) -> None:
+        self.assertIn('<div className="calc2-modules">', self.src)
+        self.assertEqual(self.src.count('<div className="calc2-col">'), 2)
+        self.assertIn('<div className="calc2-col"><IpCalcModule /></div>', self.src)
+        self.assertIn('<div className="calc2-col"><HostCountModule /><MaskCountModule /></div>', self.src)
+        grid = self.css[self.css.index(".calc2-modules{"):]
+        self.assertIn("grid-template-columns:repeat(2,minmax(0,1fr))", grid[:grid.index("}") + 1])
+        for name in ("function IpCalcModule()", "function HostCountModule()", "function MaskCountModule()",
+                     "export default function NetworkCalculatorView()"):
+            self.assertIn(name, self.src)
+
+    def test_host_count_module(self) -> None:
+        self.assertIn('<div className="calcm-title">通过主机数量计算掩码地址转换器</div>', self.src)
+        for decl in ("interface HostCountResults { prefix: string; mask: Box4; usable: string }",
+                     "const HOST_INITIAL: HostCountResults = {",
+                     "prefix: '29', mask: ['255', '255', '255', '248'], usable: '6'",
+                     "useState('5')", "useState<HostCountResults>(HOST_INITIAL)",
+                     "const n = parseCount(need)", "const p = prefixForHosts(n)",
+                     "const m = p === null ? null : maskOctets(p)",
+                     "setResults({ prefix: String(p), mask: m.map(String) as Box4, usable: String(c.usable) })",
+                     "setResults(HOST_EMPTY)"):
+            self.assertIn(decl, self.src)
+        for text in ("需要数量", "dotted dec. 掩码", "可用数量", "掩码位结果"):
+            self.assertIn(text, self.src)
+
+    def test_mask_count_module(self) -> None:
+        self.assertIn('<div className="calcm-title">掩码转换到网络可用地址的数量</div>', self.src)
+        for decl in ("interface MaskCountResults { usable: string; total: string; mask: Box4 }",
+                     "const MASK_INITIAL: MaskCountResults = {",
+                     "usable: '30', total: '32', mask: ['255', '255', '255', '224']",
+                     "useState('27')", "useState<MaskCountResults>(MASK_INITIAL)",
+                     "const p = parsePrefix(prefix)", "const m = maskOctets(p)",
+                     "const c = prefixCounts(p)",
+                     "setResults({ usable: String(c.usable), total: String(c.total), mask: m.map(String) as Box4 })",
+                     "setResults(MASK_EMPTY)"):
+            self.assertIn(decl, self.src)
+        for text in ("可用地址量", "可用总量", "点分十进制", "掩码输入"):
+            self.assertIn(text, self.src)
+
+    def test_offline_constraint_kept(self) -> None:
+        """三个模块都不请求后端、不读写地址库。"""
+        for banned in ("api.", "fetch(", "/api/", "csvDownload", "ipam.db", "X-IPAM-VRF"):
+            self.assertNotIn(banned, self.src, f"离线计算页不应包含 {banned}")
+        self.assertIn("不请求后端、不读写地址库", self.src)
+
+    def test_module_styles(self) -> None:
+        for decl in (".calcm-title{", ".calcm-inputs{", ".calcm-results{", ".calcm-line{",
+                     ".calcm-label{", ".calcm-label-spaced{", ".calcm-note{",
+                     ".calcm-wide{", ".calcm-err{"):
+            self.assertIn(decl, self.css)
+        self.assertIn("width:180px", self.css)
+        self.assertIn("margin-left:40px", self.css)
 
 
 if __name__ == "__main__":
